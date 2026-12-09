@@ -76,9 +76,9 @@ export const CrisisTwinPage: React.FC = () => {
 
       <div className="grid lg:grid-cols-12 gap-6">
         {/* Left Panel: Scenario Controls */}
-        <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 h-fit">
-          <h2 className="text-sm font-bold">Emergency Scenario Controls</h2>
-          <div className="space-y-3 text-xs">
+        <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col">
+          <h2 className="text-sm font-bold mb-4">Emergency Scenario Controls</h2>
+          <div className="space-y-3 text-xs flex-1 flex flex-col">
             <div>
               <label className="block font-semibold text-slate-500 mb-1">Preset Scenario</label>
               <select
@@ -133,15 +133,17 @@ export const CrisisTwinPage: React.FC = () => {
               <label className="block font-semibold text-slate-500 mb-1">Simulation Horizon (Days)</label>
               <input type="number" min={7} max={90} value={horizon} onChange={(e) => setHorizon(Number(e.target.value))} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
             </div>
-            <button onClick={runSim} disabled={loading} className="w-full py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold inline-flex items-center justify-center gap-2">
-              <Play className="w-4 h-4" />
-              <span>{loading ? "Simulating..." : "Run Isolated Stress Test"}</span>
-            </button>
+            <div className="pt-1 mt-auto">
+              <button onClick={runSim} disabled={loading} className="w-full py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold inline-flex items-center justify-center gap-2">
+                <Play className="w-4 h-4" />
+                <span>{loading ? "Simulating..." : "Run Isolated Stress Test"}</span>
+              </button>
+            </div>
           </div>
         </div>
 
         {/* Right Panel: Strategy & Resilience Outcomes */}
-        <div className="lg:col-span-8 space-y-5">
+        <div className="lg:col-span-8 flex flex-col gap-5">
           {error && <ErrorPanel message={error} />}
           {loading && <LoadingPanel label="Running 6-strategy CrisisTwin comparison..." />}
 
@@ -168,7 +170,7 @@ export const CrisisTwinPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 overflow-x-auto">
+              <div className="flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 overflow-x-auto">
                 <h2 className="text-sm font-bold mb-3 flex items-center gap-2">
                   <FlaskConical className="w-4 h-4 text-teal-600" />
                   6-Strategy Baseline &amp; Intervention Matrix
@@ -200,28 +202,30 @@ export const CrisisTwinPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
-
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-                <h2 className="text-sm font-bold mb-3">Daily Unmet Demand Comparison</h2>
-                <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={chartData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                      <XAxis dataKey="date" tick={{ fontSize: 10 }} minTickGap={16} />
-                      <YAxis tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Legend />
-                      <Line type="monotone" dataKey="no_action_unmet" stroke="#DC2626" strokeWidth={2} name="No Action" />
-                      <Line type="monotone" dataKey="nearest_unmet" stroke="#D97706" strokeWidth={1.8} name="Nearest Donor" />
-                      <Line type="monotone" dataKey="combined_unmet" stroke="#0D9488" strokeWidth={2.5} name="Combined" />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
             </>
           )}
         </div>
       </div>
+
+      {sim && !loading && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+          <h2 className="text-sm font-bold mb-3">Daily Unmet Demand Comparison</h2>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                <XAxis dataKey="date" tick={{ fontSize: 10 }} minTickGap={16} />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip />
+                <Legend />
+                <Line type="monotone" dataKey="no_action_unmet" stroke="#DC2626" strokeWidth={2} name="No Action" />
+                <Line type="monotone" dataKey="nearest_unmet" stroke="#D97706" strokeWidth={1.8} name="Nearest Donor" />
+                <Line type="monotone" dataKey="combined_unmet" stroke="#0D9488" strokeWidth={2.5} name="Combined" />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -213,11 +213,11 @@ export const Layout: React.FC = () => {
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <aside className="hidden lg:block shrink-0">{sidebarContent}</aside>
+      <aside className="hidden lg:block shrink-0 sticky top-0 h-screen">{sidebarContent}</aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="relative z-10">{sidebarContent}</div>
+          <div className="relative z-10 h-full">{sidebarContent}</div>
           <div className="flex-1 bg-slate-900/60" onClick={() => setMobileOpen(false)} />
           <button
             onClick={() => setMobileOpen(false)}

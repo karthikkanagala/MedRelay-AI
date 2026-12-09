@@ -159,31 +159,33 @@ export const CommandCentrePage: React.FC = () => {
         </Link>
       </div>
 
-      <div className="grid lg:grid-cols-5 items-start gap-6">
-        <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">Prioritized Action Centre</h2>
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Top {data.priority_actions.length}</span>
-          </div>
-          <div className="space-y-3 max-h-[480px] overflow-y-auto pr-1">
-            {data.priority_actions.map((act, idx) => (
-              <Link
-                key={`${act.facility_id}-${act.medicine_id}-${idx}`}
-                to={act.target_route + "?" + new URLSearchParams({ medicine_id: act.medicine_id, facility_id: act.facility_id })}
-                className="block p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-teal-400 hover:bg-teal-50/20 dark:hover:bg-teal-950/30 transition"
-              >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <SeverityBadge severity={act.priority} />
-                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {act.facility_id} • {act.medicine_id}
-                  </span>
-                </div>
-                <div className="text-sm font-semibold text-slate-900 dark:text-white">{act.medicine_name}</div>
-                <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{act.facility_name}</div>
-                <div className="text-xs font-medium text-slate-800 dark:text-slate-200 mt-1.5">{act.metric_label}</div>
-                <div className="text-[11px] text-teal-700 dark:text-teal-400 font-semibold mt-1">{act.recommended_action} &rarr;</div>
-              </Link>
-            ))}
+      <div className="grid lg:grid-cols-5 gap-6">
+        <div className="lg:col-span-2 lg:relative lg:min-h-[480px]">
+          <div className="lg:absolute lg:inset-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm flex flex-col">
+            <div className="flex items-center justify-between mb-4 shrink-0">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">Prioritized Action Centre</h2>
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Top {data.priority_actions.length}</span>
+            </div>
+            <div className="space-y-3 overflow-y-auto pr-1 flex-1 min-h-0 max-h-[480px] lg:max-h-none">
+              {data.priority_actions.map((act, idx) => (
+                <Link
+                  key={`${act.facility_id}-${act.medicine_id}-${idx}`}
+                  to={act.target_route + "?" + new URLSearchParams({ medicine_id: act.medicine_id, facility_id: act.facility_id })}
+                  className="block p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-teal-400 hover:bg-teal-50/20 dark:hover:bg-teal-950/30 transition"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <SeverityBadge severity={act.priority} />
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      {act.facility_id} • {act.medicine_id}
+                    </span>
+                  </div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white">{act.medicine_name}</div>
+                  <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{act.facility_name}</div>
+                  <div className="text-xs font-medium text-slate-800 dark:text-slate-200 mt-1.5">{act.metric_label}</div>
+                  <div className="text-[11px] text-teal-700 dark:text-teal-400 font-semibold mt-1">{act.recommended_action} &rarr;</div>
+                </Link>
+              ))}
+            </div>
           </div>
         </div>
 

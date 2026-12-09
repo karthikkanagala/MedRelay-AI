@@ -43,15 +43,20 @@ test-results/
 
 # Secrets & local env
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 *.key
 *.pem
 
-# Generated reports & logs
+# Generated reports, screenshots & logs
 reports/
+screenshots/
 logs/
 *.log
+*.png
+*.jpg
+*.jpeg
+*.webp
 .DS_Store
 Thumbs.db
 

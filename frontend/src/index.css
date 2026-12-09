@@ -23,7 +23,10 @@
   animation: fadeInSlide 0.22s ease-out;
 }
 
-.dark { --network-node-bg: #1e293b; }
+.dark {
+  --network-node-bg: #1e293b;
+  color-scheme: dark;
+}
 @media (max-width: 767px) {
   main .grid > *, main .flex > * { min-width: 0; }
   main input, main select { max-width: 100%; }
