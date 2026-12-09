@@ -1,0 +1,8 @@
+# MedRelay AI — Signature Innovations
+
+1. **RippleGuard (Cascading Shortage Prevention)**: Binary-searches each candidate donor's maximum safe surplus over a 14-day buffered protection horizon with confirmed PO timing, preventing lateral donations from triggering secondary stockouts or breaching emergency reserves.
+2. **ExpiryShield (FEFO Wastage & Destination Consumption Verification)**: Accounts for transit days, minimum remaining shelf life, and earlier-expiring batches already held at the destination before counting transferred units as rescued, paired with a Rescue Deadline Calendar and root-cause classifier.
+3. **EquityAI & Plan B Engine**: Compares Shortage-First, Cost-First, and Equity-First CP-SAT policies using worst-facility fulfilment % and rural `access_difficulty_score`, and regenerates Plan B recovery schedules under route closures, donor declines, or recalls.
+4. **CrisisTwin Emergency War Room**: Runs 6 strategies (`no_action`, `nearest_donor`, `redistribution_only`, `procurement_only`, `combined`, `equity_combined`) on identical random seeds inside an isolated virtual copy of the network, computing a transparent Network Resilience Score.
+5. **TrustStock & Offline-First Sync**: Transparent 0–100 inventory reliability score combining freshness, completeness, deduplication, ledger reconciliation, unusual movement detection, and verification status, paired with IndexedDB offline cycle-count staging and idempotent conflict-checked server sync.
+6. **Controlled Supply Copilot**: Executes 12 validated backend tools with deterministic offline fallback and `en`/`te`/`hi` support, strictly enforcing read-only/simulation-only boundaries.

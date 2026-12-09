@@ -1,0 +1,58 @@
+# MedRelay AI .gitignore
+# Seed data & generated datasets (reproducible via scripts/generate_dataset.py)
+data/seed/
+data/generated/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+
+# Trained model binaries & artifacts
+artifacts/
+models/
+*.pkl
+*.joblib
+*.xgb
+*.ubj
+*.onnx
+
+# Python environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/test-results/
+frontend/playwright-report/
+playwright-report/
+test-results/
+
+# Secrets & local env
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+# Generated reports & logs
+reports/
+logs/
+*.log
+.DS_Store
+Thumbs.db
+
+*.tsbuildinfo

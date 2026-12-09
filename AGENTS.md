@@ -1,0 +1,8 @@
+# MedRelay AI Workspace Rules
+
+- **Scope & Git Discipline**: Operate strictly inside `C:\Users\ramka\Desktop\Hack2Skill\MedRelay-AI`. Never modify `CollegeEventManagement` or any sibling project. Keep a single `main` branch. Never push to GitHub, force-push, or rewrite Git history without explicit user approval.
+- **Zero-Cost Policy**: Budget is ₹0. Use only free, open-source, locally runnable software. Phase 1 must run completely offline after setup without external paid APIs or cloud billing.
+- **Repository Size**: Keep tracked repository size strictly under 10 MB (target < 5 MB). Never commit `data/seed/`, SQLite databases, model binaries, `node_modules/`, virtualenvs, build outputs, or secrets. Commit `scripts/generate_dataset.py` for local reproducibility.
+- **Simulation Clock & Data Integrity**: Use the configurable simulation clock (`2026-12-08` by default, history ending `2026-12-07`), never the host system clock, when evaluating the fixed dataset. Never treat blank `requested_qty` as zero. Never use `snapshot_adjustment_qty`, same-day `dispensed_qty`, `unmet_qty`, or `stockout_flag` as predictors of same-day `requested_qty`. Never auto-load `sample_import.csv` into stock.
+- **Safety & Governance**: Recommendations must never deduct stock automatically. Transfers follow `PROPOSED -> APPROVED -> RESERVED -> IN_TRANSIT -> RECEIVED` (plus `REJECTED`/`CANCELLED`) using atomic SQLite transactions, conditional updates, and independent safety verification. Never claim lives saved or regulatory/clinical certification from simulated data.
+- **Documentation & Verification**: Maintain `docs/FEATURE_TRACKER.md` across all 100 IDs (implementing the 50 Phase 1 features) and never mark a feature `VERIFIED` without executed test/runtime evidence.

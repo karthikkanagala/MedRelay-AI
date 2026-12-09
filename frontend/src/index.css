@@ -1,0 +1,31 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+}
+
+@keyframes fadeInSlide {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeInSlide 0.22s ease-out;
+}
+
+.dark { --network-node-bg: #1e293b; }
+@media (max-width: 767px) {
+  main .grid > *, main .flex > * { min-width: 0; }
+  main input, main select { max-width: 100%; }
+  main .flex:has(> select), main .flex:has(> button) { flex-wrap: wrap; }
+}
