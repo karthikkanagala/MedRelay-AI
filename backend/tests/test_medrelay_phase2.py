@@ -353,8 +353,9 @@ def test_local_register_image_preview(p2_env):
 
     font_candidates = [
         Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/arial.ttf",
-        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
         Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     ]
     font = next((cand for cand in font_candidates if cand.is_file()), None)
     tess = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Tesseract-OCR/tesseract.exe"

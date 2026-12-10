@@ -13,7 +13,7 @@ jobs:
   verify:
     name: Backend Tests, Lint, Evaluation & Frontend Build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       MEDRELAY_ENV: development
       MEDRELAY_GEMINI_API_KEY: ""
@@ -33,7 +33,7 @@ jobs:
       - name: Install Tesseract OCR & sans-serif font for real OCR tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tesseract-ocr fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-script-latn fonts-liberation fonts-dejavu-core libgomp1
 
       - name: Install Python dependencies, Ruff, Pyright & pytest-cov
         run: |
