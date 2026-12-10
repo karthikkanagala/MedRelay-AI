@@ -143,16 +143,12 @@ test("Independent QA Audit: Every page, button, filter, theme, language, and RBA
     await expect(page.getByRole("link", { name: /Launch M001 ORS Interactive Demo/i })).toBeVisible();
   });
 
-  // 2. Login Page
+  // 2. Login Page (1-Click Judge Demo Sandbox — no client-embedded credentials)
   await checkThemeAndUi("/login", "Login Page", [], async () => {
     await page.getByRole("link", { name: /Launch M001 ORS Interactive Demo/i }).click();
     await expect(page).toHaveURL(/\/login/);
-    // Click Pharmacist demo account filler, then Admin
-    await page.getByRole("button", { name: /Ravi Kumar/i }).click();
-    await expect(page.locator('input[type="text"]')).toHaveValue("pharmacist");
-    await page.getByRole("button", { name: /Dr\. Ananya Reddy/i }).click();
-    await expect(page.locator('input[type="text"]')).toHaveValue("admin");
-    await page.getByRole("button", { name: /Sign In/i }).click();
+    await expect(page.getByRole("button", { name: /Enter Judge Demo Sandbox/i })).toBeVisible();
+    await page.getByRole("button", { name: /Enter Judge Demo Sandbox/i }).click();
     await expect(page).toHaveURL(/\/command-centre/, { timeout: 15000 });
   });
 
@@ -323,7 +319,7 @@ test("Independent QA Audit: Every page, button, filter, theme, language, and RBA
     await page.getByRole("button", { name: /Dispatch \(In Transit\)/i }).first().click();
     await expect(page.getByRole("button", { name: /Confirm Receipt/i }).first()).toBeVisible({ timeout: 10000 });
     await page.getByRole("button", { name: /Confirm Receipt/i }).first().click();
-    await expect(page.getByText("RECEIVED").first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("RECEIVED", { exact: true }).first()).toBeVisible({ timeout: 15000 });
   });
 
   // 17. Audit History
@@ -339,29 +335,38 @@ test("Independent QA Audit: Every page, button, filter, theme, language, and RBA
     await expect(page.getByText(/Stage 9:/i)).toBeVisible({ timeout: 20000 });
   });
 
-  // 19. RBAC Verification: Pharmacist & Auditor Permissions in Live UI + Mobile Overflow Check
-  await checkThemeAndUi("/rbac-roles", "RBAC Roles (Pharmacist & Auditor)", [], async () => {
-    await page.getByRole("button", { name: /Sign out/i }).click();
-    await loginAs(page, "pharmacist", "MedRelayPharm!2026");
-    await expect(page.getByRole("heading", { name: "Regional Command Centre" })).toBeVisible({ timeout: 20000 });
-    await page.getByRole("link", { name: "Medicine Inventory", exact: true }).click();
-    await expect(page.getByText("RECONCILED")).toBeVisible({ timeout: 15000 });
-    await expect(page.getByText(/Upload CSV \/ Excel/i)).toBeVisible({ timeout: 10000 });
-    await page.getByRole("link", { name: /Guided Demo & Settings/i }).click();
-    await expect(page.getByText(/Guided Signature Demo/i)).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText(/Demo Snapshot Reset/i)).toHaveCount(0); // Admin-only reset hidden for pharmacist
-
-    await page.getByRole("button", { name: /Sign out/i }).click();
-    await loginAs(page, "auditor", "MedRelayAudit!2026");
-    await expect(page.getByRole("heading", { name: "Regional Command Centre" })).toBeVisible({ timeout: 20000 });
-    await page.getByRole("link", { name: "Approvals & Safety", exact: true }).click();
-    await expect(page.getByText(/Auditor role active: approvals and stock transitions are restricted/i)).toBeVisible({ timeout: 15000 });
+  // 19. RBAC Verification: Judge Demo Sandbox isolation + optional Operator Roles + Mobile Overflow Check
+  await checkThemeAndUi("/rbac-roles", "RBAC Roles & Sandbox Isolation", [], async () => {
+    await expect(page.getByText(/Demo Snapshot Reset/i)).toHaveCount(0); // Admin-only reset hidden for demo_reviewer
     await page.getByRole("link", { name: "Medicine Inventory", exact: true }).click();
     await expect(page.getByText("RECONCILED")).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(/Upload CSV \/ Excel/i)).toHaveCount(0);
-    await page.getByRole("link", { name: /RippleGuard Redistribution/i }).click();
-    await expect(page.getByText("Recommended Safe Transfers")).toBeVisible({ timeout: 15000 });
-    await expect(page.getByRole("button", { name: /Create Proposals for Approval/i })).toHaveCount(0);
+
+    const pharmPwd = process.env.MEDRELAY_LOCAL_PHARMACIST_PASSWORD;
+    const audPwd = process.env.MEDRELAY_LOCAL_AUDITOR_PASSWORD;
+    if (pharmPwd && audPwd) {
+      await page.getByRole("button", { name: /Sign out/i }).click();
+      await loginAs(page, "pharmacist", pharmPwd);
+      await expect(page.getByRole("heading", { name: "Regional Command Centre" })).toBeVisible({ timeout: 20000 });
+      await page.getByRole("link", { name: "Medicine Inventory", exact: true }).click();
+      await expect(page.getByText("RECONCILED")).toBeVisible({ timeout: 15000 });
+      await expect(page.getByText(/Upload CSV \/ Excel/i)).toBeVisible({ timeout: 10000 });
+      await page.getByRole("link", { name: /Guided Demo & Settings/i }).click();
+      await expect(page.getByText(/Guided Signature Demo/i)).toBeVisible({ timeout: 10000 });
+      await expect(page.getByText(/Demo Snapshot Reset/i)).toHaveCount(0);
+
+      await page.getByRole("button", { name: /Sign out/i }).click();
+      await loginAs(page, "auditor", audPwd);
+      await expect(page.getByRole("heading", { name: "Regional Command Centre" })).toBeVisible({ timeout: 20000 });
+      await page.getByRole("link", { name: "Approvals & Safety", exact: true }).click();
+      await expect(page.getByText(/Auditor role active: approvals and stock transitions are restricted/i)).toBeVisible({ timeout: 15000 });
+      await page.getByRole("link", { name: "Medicine Inventory", exact: true }).click();
+      await expect(page.getByText("RECONCILED")).toBeVisible({ timeout: 15000 });
+      await expect(page.getByText(/Upload CSV \/ Excel/i)).toHaveCount(0);
+      await page.getByRole("link", { name: /RippleGuard Redistribution/i }).click();
+      await expect(page.getByText("Recommended Safe Transfers")).toBeVisible({ timeout: 15000 });
+      await expect(page.getByRole("button", { name: /Create Proposals for Approval/i })).toHaveCount(0);
+    }
 
     // Mobile responsiveness check (390x844)
     await page.setViewportSize({ width: 390, height: 844 });

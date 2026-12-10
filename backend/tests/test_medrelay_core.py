@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
+import secrets
 from pathlib import Path
 from typing import Dict
 
@@ -23,7 +25,7 @@ from backend.app.models import (
     StockoutAlert,
     TransferProposal,
 )
-from backend.app.services.auth import DEMO_USERS, seed_demo_users
+from backend.app.services.auth import seed_demo_users
 from backend.app.services.digital_twin import run_digital_twin_simulation
 from backend.app.services.expiry import compute_expiry_shield_report, simulate_fefo_consumption
 from backend.app.services.forecasting import (
@@ -50,39 +52,62 @@ def test_env(tmp_path_factory):
     TestingSession = sessionmaker(bind=test_engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
     orig_artifacts = settings.artifacts_dir
+    orig_gemini_key = settings.gemini_api_key
     settings.artifacts_dir = str(tmp_dir / "artifacts")
+    settings.gemini_api_key = ""
     Base.metadata.create_all(bind=test_engine)
 
-    db = TestingSession()
-    seed_res = load_seed_dataset(db)
-    eval_res = train_and_evaluate_forecaster(db)
-    fc_res = generate_forecasts_and_stockout_alerts(db)
-    proc_res = generate_procurement_recommendations(db, persist=True)
-    db.commit()
-    db.close()
-
-    def override_get_db():
-        s = TestingSession()
-        try:
-            yield s
-        finally:
-            s.close()
-
-    app.dependency_overrides[get_db] = override_get_db
-    client = TestClient(app)
-
-    yield {
-        "client": client,
-        "Session": TestingSession,
-        "seed_res": seed_res,
-        "eval_res": eval_res,
-        "fc_res": fc_res,
-        "proc_res": proc_res,
+    creds = {
+        "admin": secrets.token_urlsafe(18),
+        "pharmacist": secrets.token_urlsafe(18),
+        "auditor": secrets.token_urlsafe(18),
     }
+    env_keys = {
+        "MEDRELAY_LOCAL_ADMIN_PASSWORD": creds["admin"],
+        "MEDRELAY_LOCAL_PHARMACIST_PASSWORD": creds["pharmacist"],
+        "MEDRELAY_LOCAL_AUDITOR_PASSWORD": creds["auditor"],
+    }
+    prev_env = {k: os.environ.get(k) for k in env_keys}
+    os.environ.update(env_keys)
 
-    app.dependency_overrides.clear()
-    settings.artifacts_dir = orig_artifacts
-    test_engine.dispose()
+    try:
+        db = TestingSession()
+        seed_res = load_seed_dataset(db)
+        eval_res = train_and_evaluate_forecaster(db)
+        fc_res = generate_forecasts_and_stockout_alerts(db)
+        proc_res = generate_procurement_recommendations(db, persist=True)
+        db.commit()
+        db.close()
+
+        def override_get_db():
+            s = TestingSession()
+            try:
+                yield s
+            finally:
+                s.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+        client = TestClient(app)
+
+        yield {
+            "client": client,
+            "Session": TestingSession,
+            "creds": creds,
+            "seed_res": seed_res,
+            "eval_res": eval_res,
+            "fc_res": fc_res,
+            "proc_res": proc_res,
+        }
+    finally:
+        app.dependency_overrides.clear()
+        settings.artifacts_dir = orig_artifacts
+        settings.gemini_api_key = orig_gemini_key
+        for k, v in prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        test_engine.dispose()
 
 
 def _auth_headers(client: TestClient, username: str, password: str) -> Dict[str, str]:
@@ -284,8 +309,9 @@ def test_procurement_and_digital_twin_isolation(test_env):
 
 def test_governance_rbac_atomic_reservation_conservation_and_recall(test_env):
     client = test_env["client"]
-    admin_hdr = _auth_headers(client, "admin", "MedRelayAdmin!2026")
-    auditor_hdr = _auth_headers(client, "auditor", "MedRelayAudit!2026")
+    creds = test_env["creds"]
+    admin_hdr = _auth_headers(client, "admin", creds["admin"])
+    auditor_hdr = _auth_headers(client, "auditor", creds["auditor"])
 
     # Run optimization & persist M001 proposals
     opt_r = client.post(
@@ -341,7 +367,7 @@ def test_governance_rbac_atomic_reservation_conservation_and_recall(test_env):
 
 def test_csv_upload_preview_and_batch_recall(test_env):
     client = test_env["client"]
-    admin_hdr = _auth_headers(client, "admin", "MedRelayAdmin!2026")
+    admin_hdr = _auth_headers(client, "admin", test_env["creds"]["admin"])
 
     # Preview sample_import.csv -> should flag existing batches as duplicates without mutating DB
     sample_path = settings.seed_path / "sample_import.csv"
@@ -398,7 +424,7 @@ def test_csv_upload_preview_and_batch_recall(test_env):
 
 def test_duplicate_reservation_and_concurrent_allocation(test_env):
     client = test_env["client"]
-    admin_hdr = _auth_headers(client, "admin", "MedRelayAdmin!2026")
+    admin_hdr = _auth_headers(client, "admin", test_env["creds"]["admin"])
     SessionCls = test_env["Session"]
 
     # Create a manual proposal using almost all remaining unreserved stock of B-F003-M001-2 (50 units)

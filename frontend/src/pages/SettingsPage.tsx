@@ -22,6 +22,7 @@ export const SettingsPage: React.FC = () => {
   const { user } = useAuth();
   const [orchResult, setOrchResult] = useState<any>(null);
   const [resetMsg, setResetMsg] = useState<string | null>(null);
+  const [resetErr, setResetErr] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -41,6 +42,8 @@ export const SettingsPage: React.FC = () => {
   const handleReset = async () => {
     if (!confirmReset) return;
     setBusy(true);
+    setResetMsg(null);
+    setResetErr(null);
     try {
       const res = await apiFetch<{ status: string }>("/api/admin/reset", {
         method: "POST",
@@ -48,6 +51,8 @@ export const SettingsPage: React.FC = () => {
       });
       setResetMsg(`Database & models reset cleanly (${res.status}).`);
       setConfirmReset(false);
+    } catch (err) {
+      setResetErr(err instanceof Error ? err.message : "Reset failed");
     } finally {
       setBusy(false);
     }
@@ -119,6 +124,7 @@ export const SettingsPage: React.FC = () => {
           <h2 className="text-sm font-bold text-red-900 dark:text-red-300">Demo Snapshot Reset (Admin Only)</h2>
           <p className="text-xs text-red-800 dark:text-red-400">
             Restores the original synthetic 08/12/2026 Andhra Pradesh / Godavari snapshot cleanly. Requires explicit confirmation.
+            In public hosted deployments with ephemeral storage, manual reset is locked by default and runtime changes reset automatically on container restarts.
           </p>
           <label className="flex items-center gap-2 text-xs font-semibold">
             <input type="checkbox" checked={confirmReset} onChange={(e) => setConfirmReset(e.target.checked)} />
@@ -133,6 +139,7 @@ export const SettingsPage: React.FC = () => {
             <span>Reset Demo Snapshot</span>
           </button>
           {resetMsg && <div className="text-xs font-bold text-emerald-700">{resetMsg}</div>}
+          {resetErr && <div className="text-xs font-bold text-red-700 dark:text-red-300">{resetErr}</div>}
         </div>
       )}
     </div>

@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: medrelay-ai
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: MEDRELAY_ENV
+        value: production
+      - key: MEDRELAY_JWT_SECRET
+        generateValue: true
+      - key: MEDRELAY_SIMULATION_DATE
+        value: "2026-12-08"
+      - key: MEDRELAY_DATABASE_URL
+        value: sqlite:///./artifacts/medrelay.db
+      - key: MEDRELAY_SEED_DIR
+        value: ./data/seed
+      - key: MEDRELAY_ARTIFACTS_DIR
+        value: ./artifacts
+      - key: MEDRELAY_GEMINI_MODEL
+        value: gemini-2.0-flash
+      - key: MEDRELAY_ADMIN_MAINTENANCE_ENABLED
+        value: "false"
+      - key: MEDRELAY_RATE_LIMIT_ENABLED
+        value: "true"
+      - key: MEDRELAY_ML_N_JOBS
+        value: "1"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: MKL_NUM_THREADS
+        value: "1"
+      - key: NUMEXPR_NUM_THREADS
+        value: "1"

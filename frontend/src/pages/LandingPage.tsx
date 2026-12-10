@@ -115,8 +115,10 @@ export const LandingPage: React.FC = () => {
         <section className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl p-5 flex items-start gap-3 text-xs text-amber-900 dark:text-amber-200">
           <ShieldCheck className="w-5 h-5 shrink-0 mt-0.5" />
           <div>
-            <span className="font-bold">Synthetic Data &amp; Non-Clinical Disclaimer:</span> All healthcare facilities
+            <span className="font-bold">Temporary Synthetic Demo &amp; Non-Clinical Disclaimer:</span> All healthcare facilities
             (e.g., Godavari Rural PHC, West Godavari District Hospital, Bhimavaram CHC), suppliers, stock levels, and transfers are fictional simulations.
+            This hosted application is a temporary synthetic demonstration using shared ephemeral SQLite storage—runtime inventory or transfer changes are
+            protected by atomic transactions against corruption, but may be lost and restored to the seed snapshot when the server restarts.
             MedRelay AI does not report real hospital shortages, does not claim lives saved, and is not a clinical or regulatory certificate.
           </div>
         </section>

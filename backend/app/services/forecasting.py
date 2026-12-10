@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import copy
 import datetime as dt
+import gc
 import json
 import math
+from collections import deque
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -12,7 +15,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.metrics import mean_absolute_error
-from sqlalchemy import delete, select, tuple_
+from sqlalchemy import case, cast, delete, func, Integer, select, tuple_
 from sqlalchemy.orm import Session
 from xgboost import XGBRegressor
 
@@ -196,7 +199,7 @@ def train_and_evaluate_forecaster(db: Session, *, artifacts_dir: Path | None = N
         reg_lambda=1.5,
         random_state=20261208,
         tree_method="hist",
-        n_jobs=4,
+        n_jobs=settings.ml_n_jobs,
     )
     xgb.fit(
         train_df[FEATURE_COLS],
@@ -262,6 +265,9 @@ def train_and_evaluate_forecaster(db: Session, *, artifacts_dir: Path | None = N
         ),
         encoding="utf-8",
     )
+    clear_forecast_caches()
+    del df, known, train_df, val_df, test_df
+    gc.collect()
     return {
         "best_model_name": best_model_name,
         "metrics": metrics,
@@ -269,16 +275,47 @@ def train_and_evaluate_forecaster(db: Session, *, artifacts_dir: Path | None = N
     }
 
 
+_model_cache_lock = Lock()
+_model_cache: Dict[Tuple[str, int, str], Dict[str, Any]] = {}
+_analytics_cache_lock = Lock()
+_analytics_cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
+
+
+def clear_forecast_caches() -> None:
+    """Clear in-memory model and historical analytics caches after retraining or DB reset."""
+    with _model_cache_lock:
+        _model_cache.clear()
+    with _analytics_cache_lock:
+        _analytics_cache.clear()
+
+
+def _db_cache_key(db: Session) -> str:
+    bind = db.get_bind()
+    return str(bind.url) if bind is not None else "default"
+
+
 def load_or_train_model_bundle(db: Session, as_of: dt.date | None = None) -> Dict[str, Any]:
     path = settings.artifacts_path / "demand_forecaster.joblib"
     if not path.exists():
         train_and_evaluate_forecaster(db)
-    bundle = joblib.load(path)
     cutoff = as_of or settings.sim_date
+    mtime_ns = path.stat().st_mtime_ns
+    cache_key = (str(path.resolve()), mtime_ns, cutoff.isoformat())
+    with _model_cache_lock:
+        cached = _model_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+    bundle = joblib.load(path)
     if bundle.get("trained_at_sim_date", "9999") > cutoff.isoformat():
         with TemporaryDirectory() as tmp:
             train_and_evaluate_forecaster(db, artifacts_dir=Path(tmp), as_of=cutoff)
-            return joblib.load(Path(tmp) / path.name)
+            bundle = joblib.load(Path(tmp) / path.name)
+
+    with _model_cache_lock:
+        if len(_model_cache) >= 4:
+            _model_cache.clear()
+        _model_cache[cache_key] = bundle
     return bundle
 
 
@@ -642,53 +679,90 @@ def generate_forecasts_and_stockout_alerts(db: Session, sim_date: dt.date | None
     }
 
 
-def analyze_seasonal_demand(db: Session, *, medicine_id: str | None = None, facility_id: str | None = None) -> Dict[str, Any]:
-    """F006: Calendar & seasonal pattern analysis with explicit 1-year data limitation warning."""
-    q = select(
-        HistoricalDemand.date,
-        HistoricalDemand.facility_id,
-        HistoricalDemand.medicine_id,
-        HistoricalDemand.requested_qty,
-    ).where(HistoricalDemand.requested_qty.is_not(None))
-    if medicine_id:
-        q = q.where(HistoricalDemand.medicine_id == medicine_id)
-    if facility_id:
-        q = q.where(HistoricalDemand.facility_id == facility_id)
+_MONTH_ABBR = ("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
-    rows = db.execute(q).all()
-    if not rows:
+
+def analyze_seasonal_demand(db: Session, *, medicine_id: str | None = None, facility_id: str | None = None) -> Dict[str, Any]:
+    """F006: Calendar & seasonal pattern analysis using SQL aggregation (zero bulk DataFrame load)."""
+    cache_key = ("seasonal", _db_cache_key(db), settings.simulation_date, medicine_id or "", facility_id or "")
+    with _analytics_cache_lock:
+        cached = _analytics_cache.get(cache_key)
+        if cached is not None:
+            return copy.deepcopy(cached)
+
+    filters = [HistoricalDemand.requested_qty.is_not(None)]
+    if medicine_id:
+        filters.append(HistoricalDemand.medicine_id == medicine_id)
+    if facility_id:
+        filters.append(HistoricalDemand.facility_id == facility_id)
+
+    month_expr = cast(func.strftime("%m", HistoricalDemand.date), Integer)
+    dow_expr = cast(func.strftime("%w", HistoricalDemand.date), Integer)  # 0=Sun, 6=Sat in SQLite
+    is_weekend_expr = case((dow_expr.in_([0, 6]), 1), else_=0)
+
+    agg_rows = db.execute(
+        select(
+            month_expr.label("m"),
+            is_weekend_expr.label("wknd"),
+            func.sum(HistoricalDemand.requested_qty).label("sum_qty"),
+            func.count(HistoricalDemand.requested_qty).label("cnt"),
+        )
+        .where(*filters)
+        .group_by(month_expr, is_weekend_expr)
+    ).all()
+
+    if not agg_rows:
         return {"monthly_profile": [], "weekday_vs_weekend": {}, "limitation_warning": "No observed demand rows."}
 
-    df = pd.DataFrame(rows, columns=["date", "facility_id", "medicine_id", "requested_qty"])
-    df["date"] = pd.to_datetime(df["date"])
-    df["month"] = df["date"].dt.month
-    df["month_name"] = df["date"].dt.strftime("%b")
-    df["is_weekend"] = df["date"].dt.dayofweek >= 5
+    observed_days = db.scalar(
+        select(func.count(func.distinct(HistoricalDemand.date))).where(*filters)
+    ) or 0
 
-    monthly = (
-        df.groupby(["month", "month_name"], as_index=False)["requested_qty"]
-        .agg(mean_demand="mean", total_demand="sum", observations="count")
-        .sort_values("month")
-    )
+    month_totals: Dict[int, List[int]] = {}
+    wkday_sum = wkday_cnt = 0
+    wkend_sum = wkend_cnt = 0
+    monsoon_sum = monsoon_cnt = 0
+    non_monsoon_sum = non_monsoon_cnt = 0
     monsoon_months = {6, 7, 8, 9}
-    monsoon_mean = float(df[df["month"].isin(monsoon_months)]["requested_qty"].mean())
-    non_monsoon_mean = float(df[~df["month"].isin(monsoon_months)]["requested_qty"].mean())
-    wkday_mean = float(df[~df["is_weekend"]]["requested_qty"].mean())
-    wkend_mean = float(df[df["is_weekend"]]["requested_qty"].mean())
 
-    return {
+    for m, wknd, sum_qty, cnt in agg_rows:
+        m_int = int(m)
+        s_int = int(sum_qty or 0)
+        c_int = int(cnt or 0)
+        bucket = month_totals.setdefault(m_int, [0, 0])
+        bucket[0] += s_int
+        bucket[1] += c_int
+        if wknd:
+            wkend_sum += s_int
+            wkend_cnt += c_int
+        else:
+            wkday_sum += s_int
+            wkday_cnt += c_int
+        if m_int in monsoon_months:
+            monsoon_sum += s_int
+            monsoon_cnt += c_int
+        else:
+            non_monsoon_sum += s_int
+            non_monsoon_cnt += c_int
+
+    wkday_mean = (wkday_sum / wkday_cnt) if wkday_cnt else 0.0
+    wkend_mean = (wkend_sum / wkend_cnt) if wkend_cnt else 0.0
+    monsoon_mean = (monsoon_sum / monsoon_cnt) if monsoon_cnt else 0.0
+    non_monsoon_mean = (non_monsoon_sum / non_monsoon_cnt) if non_monsoon_cnt else 0.0
+
+    result = {
         "medicine_id": medicine_id or "ALL",
         "facility_id": facility_id or "ALL",
-        "observed_days": int(df["date"].nunique()),
+        "observed_days": int(observed_days),
         "monthly_profile": [
             {
-                "month": int(r["month"]),
-                "month_name": r["month_name"],
-                "mean_daily_demand": round(float(r["mean_demand"]), 3),
-                "total_demand": int(r["total_demand"]),
-                "observations": int(r["observations"]),
+                "month": m_int,
+                "month_name": _MONTH_ABBR[m_int] if 1 <= m_int <= 12 else str(m_int),
+                "mean_daily_demand": round(s_int / max(1, c_int), 3),
+                "total_demand": s_int,
+                "observations": c_int,
             }
-            for _, r in monthly.iterrows()
+            for m_int, (s_int, c_int) in sorted(month_totals.items())
         ],
         "weekday_vs_weekend": {
             "weekday_mean": round(wkday_mean, 3),
@@ -705,66 +779,96 @@ def analyze_seasonal_demand(db: Session, *, medicine_id: str | None = None, faci
             "insufficient to establish statistically reliable multi-year annual seasonality."
         ),
     }
+    with _analytics_cache_lock:
+        if len(_analytics_cache) >= 8:
+            _analytics_cache.clear()
+        _analytics_cache[cache_key] = copy.deepcopy(result)
+    return result
 
 
 def estimate_censored_demand(db: Session, *, limit: int = 50) -> Dict[str, Any]:
-    """F008: Conservative imputation for blank/censored requested_qty rows, distinctly flagged vs observed."""
-    df, _ = _build_feature_dataframe(db)
-    disp_rows = db.execute(
+    """F008: Streaming conservative imputation for blank/censored requested_qty rows (low-memory)."""
+    cache_key = ("censored", _db_cache_key(db), settings.simulation_date, limit)
+    with _analytics_cache_lock:
+        cached = _analytics_cache.get(cache_key)
+        if cached is not None:
+            return copy.deepcopy(cached)
+
+    as_of = settings.sim_date
+    facilities = {f.facility_id: f.name for f in db.scalars(select(Facility)).all()}
+    q = (
         select(
-            HistoricalDemand.date,
             HistoricalDemand.facility_id,
             HistoricalDemand.medicine_id,
+            HistoricalDemand.date,
+            HistoricalDemand.requested_qty,
             HistoricalDemand.dispensed_qty,
             HistoricalDemand.unmet_qty,
         )
-    ).all()
-    disp_df = pd.DataFrame(disp_rows, columns=["date", "facility_id", "medicine_id", "dispensed_qty", "unmet_qty"])
-    disp_df["date"] = pd.to_datetime(disp_df["date"])
-    merged = df.merge(disp_df, on=["date", "facility_id", "medicine_id"], how="left")
+        .where(HistoricalDemand.date < as_of)
+        .order_by(HistoricalDemand.facility_id, HistoricalDemand.medicine_id, HistoricalDemand.date)
+        .execution_options(yield_per=5000)
+    )
 
-    censored = merged[merged["requested_qty"].isna()].copy()
-    censored["conservative_estimate"] = np.maximum(
-        censored["dispensed_qty"].fillna(0),
-        np.ceil(censored["roll_mean_7"].fillna(censored["dispensed_qty"].fillna(1))),
-    ).astype(int)
-    censored["estimated_unmet"] = np.maximum(0, censored["conservative_estimate"] - censored["dispensed_qty"].fillna(0)).astype(int)
+    prev_key: Tuple[str, str] | None = None
+    win: deque[int | None] = deque(maxlen=7)
+    censored_rows: List[Tuple[dt.date, str, str, int, int, int]] = []
+    observed_count = 0
+    masked_abs_err_sum = 0.0
+    masked_count = 0
 
-    # Validate imputation heuristic on masked known-stockout days (observed stockouts where true demand IS known)
-    known_stockout = merged[(merged["requested_qty"].notna()) & (merged["unmet_qty"].fillna(0) > 0)].copy()
-    imputation_mae = None
-    if len(known_stockout) > 0:
-        est = np.maximum(
-            known_stockout["dispensed_qty"].fillna(0),
-            np.ceil(known_stockout["roll_mean_7"].fillna(known_stockout["dispensed_qty"].fillna(1))),
-        )
-        imputation_mae = round(float(mean_absolute_error(known_stockout["requested_qty"], est)), 3)
+    for fid, mid, row_date, req_qty, disp_qty, unmet_qty in db.execute(q):
+        key = (fid, mid)
+        if key != prev_key:
+            win.clear()
+            prev_key = key
 
-    facilities = {f.facility_id: f.name for f in db.scalars(select(Facility)).all()}
-    records = []
-    for _, r in censored.sort_values("date", ascending=False).head(limit).iterrows():
-        records.append(
-            {
-                "date": pd.Timestamp(r["date"]).date().isoformat(),
-                "facility_id": r["facility_id"],
-                "facility_name": facilities.get(r["facility_id"], r["facility_id"]),
-                "medicine_id": r["medicine_id"],
-                "observed_dispensed_qty": int(r["dispensed_qty"]),
-                "observed_requested_qty": None,
-                "imputed_requested_estimate": int(r["conservative_estimate"]),
-                "estimated_hidden_unmet_qty": int(r["estimated_unmet"]),
-                "data_origin": "IMPUTED_ESTIMATE",
-                "method": "max(dispensed_qty, ceil(shifted_7d_rolling_mean)) — never treated as zero",
-            }
-        )
+        disp_val = int(disp_qty or 0)
+        valid_hist = [v for v in win if v is not None]
+        roll_mean_7 = (sum(valid_hist) / len(valid_hist)) if valid_hist else float(disp_val)
+        est = max(disp_val, int(math.ceil(roll_mean_7)))
 
-    return {
-        "total_censored_rows": int(len(censored)),
-        "total_observed_rows": int(merged["requested_qty"].notna().sum()),
+        if req_qty is None:
+            est_unmet = max(0, est - disp_val)
+            censored_rows.append((row_date, fid, mid, disp_val, est, est_unmet))
+        else:
+            observed_count += 1
+            if unmet_qty is not None and unmet_qty > 0:
+                masked_abs_err_sum += abs(float(req_qty) - float(est))
+                masked_count += 1
+
+        win.append(req_qty)
+
+    imputation_mae = round(masked_abs_err_sum / masked_count, 3) if masked_count > 0 else None
+    censored_rows.sort(key=lambda r: (r[0], r[1], r[2]), reverse=True)
+    records = [
+        {
+            "date": row_date.isoformat(),
+            "facility_id": fid,
+            "facility_name": facilities.get(fid, fid),
+            "medicine_id": mid,
+            "observed_dispensed_qty": disp_val,
+            "observed_requested_qty": None,
+            "imputed_requested_estimate": est,
+            "estimated_hidden_unmet_qty": est_unmet,
+            "data_origin": "IMPUTED_ESTIMATE",
+            "method": "max(dispensed_qty, ceil(shifted_7d_rolling_mean)) — never treated as zero",
+        }
+        for row_date, fid, mid, disp_val, est, est_unmet in censored_rows[:limit]
+    ]
+
+    result = {
+        "total_censored_rows": len(censored_rows),
+        "total_observed_rows": observed_count,
         "masked_stockout_validation_mae": imputation_mae,
         "policy": "Missing requested_qty is never treated as 0; model fitting excludes censored targets while imputation estimates hidden unmet demand separately.",
         "records": records,
     }
+    with _analytics_cache_lock:
+        if len(_analytics_cache) >= 8:
+            _analytics_cache.clear()
+        _analytics_cache[cache_key] = copy.deepcopy(result)
+    return result
 
 
 def get_shortage_risk_heatmap(db: Session, sim_date: dt.date | None = None) -> Dict[str, Any]:
@@ -933,6 +1037,7 @@ def safe_retrain_forecaster(db: Session, *, force_replace: bool = False) -> Dict
             if accepted:
                 for name in ("demand_forecaster.joblib", "model_evaluation.json"):
                     (candidate_dir / name).replace(directory / name)
+                clear_forecast_caches()
     return {
         "accepted": accepted,
         "reason": "Candidate promoted." if accepted else "Active model retained after validation.",

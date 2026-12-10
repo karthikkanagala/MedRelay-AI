@@ -7,24 +7,25 @@ MedRelay AI is a **modular monolith** designed for ₹0 local execution on Windo
 +-------------------------------------------------------------------+
 |                 React + TypeScript + Vite Frontend                |
 |  Tailwind CSS • Lucide • Recharts • React Flow (@xyflow/react)   |
-|  12 Pages: Login, Command Centre, Network, Inventory, Predictive, |
-|  ExpiryShield, RippleGuard, Procurement, CrisisTwin, Approvals,   |
-|  Audit History, Impact Analytics                                  |
+|  18 Pages: Landing, Login (Judge Sandbox), Command Centre,       |
+|  Network, Inventory, Predictive, ExpiryShield, RippleGuard,      |
+|  EquityAI, Procurement, CrisisTwin, Copilot, TrustStock,         |
+|  ImpactProof, Approvals, Shortage Atlas, Audit History, Settings |
 +---------------------------------+---------------------------------+
                                   | HTTP/JSON + JWT Bearer (/api/*)
 +---------------------------------v---------------------------------+
 |                    FastAPI Backend (backend/app)                  |
-|  - Auth & RBAC (JWT + bcrypt: admin, pharmacist, auditor)         |
+|  - Auth, Judge Demo Sandbox & Rate Limiter (JWT + bcrypt)        |
 |  - Governance State Machine (PROPOSED->APPROVED->RESERVED->       |
 |                              IN_TRANSIT->RECEIVED)                |
 |  - Independent Safety Validator (verify_transfer_safety)          |
-|  - Intelligence Engines:                                          |
+|  - Intelligence Engines & Free-Tier Gemini Guard:                 |
 |      * Forecasting & Monte Carlo (Pandas, NumPy, Sklearn, XGBoost)|
 |      * ExpiryShield FEFO & Rescue Matching                        |
-|      * RippleGuard OR-Tools CP-SAT Redistribution Optimizer       |
+|      * RippleGuard OR-Tools CP-SAT, Proactive & EquityAI/Plan B   |
 |      * Procurement & Supplier Lead-Time Predictor                 |
 |      * CrisisTwin Isolated Digital Twin & ImpactProof             |
-|      * NetworkX Graph Analytics                                   |
+|      * Copilot Tool Router & SmartImport OCR (Pillow/Tess/Gemini) |
 +---------------------------------+---------------------------------+
                                   | SQLAlchemy 2.0 (WAL + FK pragmas)
 +---------------------------------v---------------------------------+

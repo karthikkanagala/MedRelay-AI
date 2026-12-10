@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
+import secrets
 from typing import Optional
 
 import bcrypt
@@ -16,15 +18,16 @@ from backend.app.models import AuditLog, User
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
-DEMO_USERS = [
-    ("admin", "Dr. Ananya Reddy (Regional Administrator - Simulated)", "admin", "F011", "MedRelayAdmin!2026"),
-    ("pharmacist", "Ravi Kumar (Pharmacist - Simulated)", "pharmacist", "F001", "MedRelayPharm!2026"),
-    ("auditor", "Meera Iyer (Auditor - Simulated)", "auditor", None, "MedRelayAudit!2026"),
-    ("dmo", "Dr. Priya Sharma (District Medical Officer - Simulated)", "admin", "F002", "MedRelayDmo!2026"),
-    ("coordinator", "Lakshmi Devi (Rural Healthcare Coordinator - Simulated)", "pharmacist", "F004", "MedRelayCoord!2026"),
-    ("warehouse", "Suresh Babu (Warehouse Manager - Simulated)", "pharmacist", "F011", "MedRelayWare!2026"),
-    ("officer", "Arjun Rao (Supply-Chain Officer - Simulated)", "pharmacist", "F005", "MedRelayOfficer!2026"),
-    ("procurement", "Kiran Varma (Procurement Manager - Simulated)", "pharmacist", "F011", "MedRelayProc!2026"),
+# Metadata-only simulated personnel profiles (zero passwords stored in source code).
+DEMO_USER_PROFILES = [
+    ("admin", "Dr. Ananya Reddy (Regional Administrator - Simulated)", "admin", "F011"),
+    ("pharmacist", "Ravi Kumar (Pharmacist - Simulated)", "pharmacist", "F001"),
+    ("auditor", "Meera Iyer (Auditor - Simulated)", "auditor", None),
+    ("dmo", "Dr. Priya Sharma (District Medical Officer - Simulated)", "admin", "F002"),
+    ("coordinator", "Lakshmi Devi (Rural Healthcare Coordinator - Simulated)", "pharmacist", "F004"),
+    ("warehouse", "Suresh Babu (Warehouse Manager - Simulated)", "pharmacist", "F011"),
+    ("officer", "Arjun Rao (Supply-Chain Officer - Simulated)", "pharmacist", "F005"),
+    ("procurement", "Kiran Varma (Procurement Manager - Simulated)", "pharmacist", "F011"),
 ]
 
 
@@ -47,16 +50,55 @@ def create_access_token(user: User) -> str:
         "role": user.role,
         "full_name": user.full_name,
         "facility_id": user.facility_id,
+        "is_demo": False,
         "iat": int(now.timestamp()),
         "exp": int((now + dt.timedelta(minutes=settings.access_token_expire_minutes)).timestamp()),
     }
-    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+    return jwt.encode(payload, settings.effective_jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def seed_demo_users(db: Session) -> int:
+def create_demo_access_token(session_id: str, persona: str = "judge_reviewer") -> tuple[str, User]:
+    """Issue a short-lived, isolated demonstration token without revealing or granting admin credentials."""
+    now = dt.datetime.now(dt.timezone.utc)
+    label = "Judge Demo Reviewer (Isolated Sandbox)" if persona == "judge_reviewer" else "Public Demo Reviewer (Sandbox)"
+    username = f"demo-{session_id}"
+    payload = {
+        "sub": username,
+        "role": "demo_reviewer",
+        "full_name": label,
+        "facility_id": "F011",
+        "is_demo": True,
+        "demo_session_id": session_id,
+        "iat": int(now.timestamp()),
+        "exp": int((now + dt.timedelta(minutes=settings.demo_token_expire_minutes)).timestamp()),
+    }
+    token = jwt.encode(payload, settings.effective_jwt_secret, algorithm=settings.jwt_algorithm)
+    demo_user = User(
+        username=username,
+        full_name=label,
+        role="demo_reviewer",
+        facility_id="F011",
+        password_hash="",
+        active=True,
+    )
+    setattr(demo_user, "demo_session_id", session_id)
+    return token, demo_user
+
+
+def _resolve_seed_password(username: str) -> tuple[str, bool]:
+    """Return (password, explicitly_configured) from environment, else generate a strong random password."""
+    env_key = f"MEDRELAY_LOCAL_{username.upper()}_PASSWORD"
+    configured = os.environ.get(env_key, "").strip()
+    if configured:
+        return configured, True
+    return secrets.token_urlsafe(24), False
+
+
+def seed_demo_users(db: Session, *, rotate_unconfigured: bool = False) -> int:
     created = 0
-    for username, full_name, role, facility_id, password in DEMO_USERS:
+    for username, full_name, role, facility_id in DEMO_USER_PROFILES:
         existing = db.get(User, username)
+        pwd, explicit = _resolve_seed_password(username)
         if existing is None:
             db.add(
                 User(
@@ -64,13 +106,17 @@ def seed_demo_users(db: Session) -> int:
                     full_name=full_name,
                     role=role,
                     facility_id=facility_id,
-                    password_hash=hash_password(password),
+                    password_hash=hash_password(pwd),
                     active=True,
                 )
             )
             created += 1
-        elif existing.full_name != full_name:
-            existing.full_name = full_name
+        else:
+            if existing.full_name != full_name:
+                existing.full_name = full_name
+            # Ensure explicitly configured local/test passwords update hash, or rotate unconfigured hashes in prod.
+            if explicit or (rotate_unconfigured and not explicit):
+                existing.password_hash = hash_password(pwd)
     db.flush()
     return created
 
@@ -107,11 +153,28 @@ def get_current_user(
     try:
         payload = jwt.decode(
             credentials.credentials,
-            settings.jwt_secret,
+            settings.effective_jwt_secret,
             algorithms=[settings.jwt_algorithm],
         )
     except jwt.PyJWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+
+    if payload.get("is_demo") is True and payload.get("role") == "demo_reviewer":
+        if not settings.demo_mode_enabled:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Public demo mode is disabled")
+        sid = str(payload.get("demo_session_id", "")).strip()
+        if not sid:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid demo session token")
+        demo_user = User(
+            username=str(payload.get("sub") or f"demo-{sid}"),
+            full_name=str(payload.get("full_name") or "Judge Demo Reviewer (Isolated Sandbox)"),
+            role="demo_reviewer",
+            facility_id=payload.get("facility_id"),
+            password_hash="",
+            active=True,
+        )
+        setattr(demo_user, "demo_session_id", sid)
+        return demo_user
 
     username = payload.get("sub")
     if not username:

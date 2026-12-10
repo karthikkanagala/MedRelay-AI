@@ -3,6 +3,8 @@ from __future__ import annotations
 import io
 import json
 import hashlib
+import os
+import secrets
 from typing import Dict
 
 import openpyxl
@@ -32,29 +34,52 @@ def p2_env(tmp_path_factory):
     TestingSession = sessionmaker(bind=test_engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
     orig_artifacts = settings.artifacts_dir
+    orig_gemini_key = settings.gemini_api_key
     settings.artifacts_dir = str(tmp_dir / "artifacts")
+    settings.gemini_api_key = ""
     Base.metadata.create_all(bind=test_engine)
 
-    with TestingSession() as db:
-        load_seed_dataset(db)
-        train_and_evaluate_forecaster(db)
-        generate_forecasts_and_stockout_alerts(db)
-        generate_procurement_recommendations(db, persist=True)
-        db.commit()
+    creds = {
+        "admin": secrets.token_urlsafe(18),
+        "pharmacist": secrets.token_urlsafe(18),
+        "auditor": secrets.token_urlsafe(18),
+    }
+    env_keys = {
+        "MEDRELAY_LOCAL_ADMIN_PASSWORD": creds["admin"],
+        "MEDRELAY_LOCAL_PHARMACIST_PASSWORD": creds["pharmacist"],
+        "MEDRELAY_LOCAL_AUDITOR_PASSWORD": creds["auditor"],
+    }
+    prev_env = {k: os.environ.get(k) for k in env_keys}
+    os.environ.update(env_keys)
 
-    def override_get_db():
-        s = TestingSession()
-        try:
-            yield s
-        finally:
-            s.close()
+    try:
+        with TestingSession() as db:
+            load_seed_dataset(db)
+            train_and_evaluate_forecaster(db)
+            generate_forecasts_and_stockout_alerts(db)
+            generate_procurement_recommendations(db, persist=True)
+            db.commit()
 
-    app.dependency_overrides[get_db] = override_get_db
-    client = TestClient(app)
-    yield {"client": client, "Session": TestingSession}
-    app.dependency_overrides.clear()
-    settings.artifacts_dir = orig_artifacts
-    test_engine.dispose()
+        def override_get_db():
+            s = TestingSession()
+            try:
+                yield s
+            finally:
+                s.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+        client = TestClient(app)
+        yield {"client": client, "Session": TestingSession, "creds": creds}
+    finally:
+        app.dependency_overrides.clear()
+        settings.artifacts_dir = orig_artifacts
+        settings.gemini_api_key = orig_gemini_key
+        for k, v in prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        test_engine.dispose()
 
 
 def _login(client: TestClient, username: str, password: str) -> Dict[str, str]:
@@ -65,7 +90,7 @@ def _login(client: TestClient, username: str, password: str) -> Dict[str, str]:
 
 def test_indian_localization_and_predictive_phase2(p2_env):
     client = p2_env["client"]
-    hdr = _login(client, "admin", "MedRelayAdmin!2026")
+    hdr = _login(client, "admin", p2_env["creds"]["admin"])
 
     facs = client.get("/api/facilities", headers=hdr).json()
     f001 = next(f for f in facs if f["facility_id"] == "F001")
@@ -90,7 +115,7 @@ def test_indian_localization_and_predictive_phase2(p2_env):
 
 def test_equity_planb_expiry_and_procurement_phase2(p2_env):
     client = p2_env["client"]
-    hdr = _login(client, "admin", "MedRelayAdmin!2026")
+    hdr = _login(client, "admin", p2_env["creds"]["admin"])
 
     eq = client.get("/api/equity/compare?medicine_id=M001", headers=hdr)
     assert eq.status_code == 200
@@ -119,7 +144,7 @@ def test_equity_planb_expiry_and_procurement_phase2(p2_env):
 
 def test_copilot_fallback_injection_and_multilingual(p2_env):
     client = p2_env["client"]
-    hdr = _login(client, "admin", "MedRelayAdmin!2026")
+    hdr = _login(client, "admin", p2_env["creds"]["admin"])
 
     # Works cleanly without Gemini key + supports Telugu
     res = client.post(
@@ -144,8 +169,8 @@ def test_copilot_fallback_injection_and_multilingual(p2_env):
 
 def test_smart_import_pdf_xlsx_qr_truststock_and_offline_sync(p2_env):
     client = p2_env["client"]
-    pharm_hdr = _login(client, "pharmacist", "MedRelayPharm!2026")
-    aud_hdr = _login(client, "auditor", "MedRelayAudit!2026")
+    pharm_hdr = _login(client, "pharmacist", p2_env["creds"]["pharmacist"])
+    aud_hdr = _login(client, "auditor", p2_env["creds"]["auditor"])
 
     # TrustStock scores
     ts = client.get("/api/truststock", headers=pharm_hdr)
@@ -222,7 +247,7 @@ def test_smart_import_pdf_xlsx_qr_truststock_and_offline_sync(p2_env):
 
 def test_orchestration_atlas_exports_and_model_monitoring(p2_env):
     client = p2_env["client"]
-    hdr = _login(client, "admin", "MedRelayAdmin!2026")
+    hdr = _login(client, "admin", p2_env["creds"]["admin"])
 
     orch = client.post("/api/orchestrate", json={"medicine_id": "M001", "persist_proposals": False}, headers=hdr)
     assert orch.status_code == 200
@@ -306,7 +331,7 @@ def test_rejected_model_leaves_active_files_intact(p2_env, tmp_path, monkeypatch
 
 def test_offline_revision_conflicts_and_route_selection(p2_env):
     client = p2_env["client"]
-    hdr = _login(client, "admin", "MedRelayAdmin!2026")
+    hdr = _login(client, "admin", p2_env["creds"]["admin"])
     batches = client.get("/api/inventory/batches?facility_id=F001&medicine_id=M001", headers=hdr).json()
     batch = next(b for b in batches if b["batch_id"] == "B-F001-M001-1")
     base = dict(batch_id=batch["batch_id"], observed_quantity=batch["quantity"],
@@ -336,7 +361,7 @@ def test_local_register_image_preview(p2_env):
     client = p2_env["client"]
     result = client.post("/api/inventory/smart-import/preview",
                          files={"file": ("register.jpg", buf.getvalue(), "image/jpeg")},
-                         headers=_login(client, "admin", "MedRelayAdmin!2026"))
+                         headers=_login(client, "admin", p2_env["creds"]["admin"]))
     assert result.status_code == 200
     preview = result.json()
     assert preview["extraction_method"] == "tesseract_local_ocr"

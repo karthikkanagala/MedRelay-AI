@@ -41,14 +41,26 @@ frontend/playwright-report/
 playwright-report/
 test-results/
 
-# Secrets & local env
+# Secrets & local env / cloud credentials (never blanket-ignore *.json so lockfiles/config stay tracked)
 .env
 .env.*
 !.env.example
 *.key
 *.pem
+*.p12
+*.pfx
+*service-account*.json
+*service_account*.json
+*credentials*.json
+adc.json
+application_default_credentials.json
+.gcloud/
+.config/gcloud/
 
-# Generated reports, screenshots & logs
+# Secret scanner reports, generated reports, screenshots & logs
+secret_scan*
+*gitleaks*.json
+*gitleaks*.sarif
 reports/
 screenshots/
 logs/

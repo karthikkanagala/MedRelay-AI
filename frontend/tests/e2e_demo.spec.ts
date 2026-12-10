@@ -13,8 +13,8 @@ test("MedRelay AI Phase 2 full demonstration, Copilot, EquityAI, War Room & Mobi
   await page.getByRole("link", { name: /Launch M001 ORS Interactive Demo/i }).click();
   await expect(page).toHaveURL(/\/login/);
 
-  // Sign in as Dr. Ananya Reddy (Regional Admin)
-  await page.getByRole("button", { name: /Sign In/i }).click();
+  // Enter Judge Demo Sandbox (1-click isolated demonstration session)
+  await page.getByRole("button", { name: /Enter Judge Demo Sandbox/i }).click();
   await expect(page).toHaveURL(/command-centre/);
   await expect(page.getByText("Regional Command Centre")).toBeVisible({ timeout: 15000 });
 
@@ -37,9 +37,10 @@ test("MedRelay AI Phase 2 full demonstration, Copilot, EquityAI, War Room & Mobi
   await page.getByRole("link", { name: /EquityAI Policy Compare/i }).click();
   await expect(page.getByText("Recipient Fairness & Rural Accessibility")).toBeVisible({ timeout: 15000 });
 
-  // 6. RippleGuard & Plan B -> Create Proposals
+  // 6. RippleGuard & Plan B + F019 Proactive Repositioning -> Create Proposals
   await page.getByRole("link", { name: /RippleGuard Redistribution/i }).click();
   await expect(page.getByText("Recommended Safe Transfers")).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText(/Proactive Pre-Stockout Repositioning/i)).toBeVisible({ timeout: 15000 });
   await page.getByRole("button", { name: /Compute Plan B/i }).click();
   await expect(page.getByText(/Plan B \(/i)).toBeVisible({ timeout: 15000 });
   await page.getByRole("button", { name: /Create Proposals for Approval/i }).click();
@@ -75,6 +76,7 @@ test("MedRelay AI Phase 2 full demonstration, Copilot, EquityAI, War Room & Mobi
   // 11. TrustStock & SmartImport
   await page.getByRole("link", { name: /TrustStock & SmartImport/i }).click();
   await expect(page.getByText(/Facility TrustStock Scores/i)).toBeVisible({ timeout: 15000 });
+  await expect(page.getByLabel("OCR extraction mode")).toBeVisible();
 
   // 12. ImpactProof, Atlas, Audit & Guided Demo
   await page.getByRole("link", { name: /ImpactProof/i }).click();

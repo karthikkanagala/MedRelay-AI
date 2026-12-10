@@ -39,7 +39,8 @@ const NEXT_STEP: Record<string, { label: string; target: string }> = {
 
 export const ApprovalsPage: React.FC = () => {
   const { user } = useAuth();
-  const canAct = user?.role === "admin" || user?.role === "pharmacist";
+  const canAct = user?.role === "admin" || user?.role === "pharmacist" || user?.role === "demo_reviewer";
+  const isDemoSandbox = user?.role === "demo_reviewer";
 
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [expandedReport, setExpandedReport] = useState<string | null>(null);
@@ -78,6 +79,12 @@ export const ApprovalsPage: React.FC = () => {
         title="Approvals & Independent Safety Verification"
         subtitle="Human-in-the-loop governance: PROPOSED -> APPROVED -> RESERVED -> IN_TRANSIT -> RECEIVED"
       />
+
+      {isDemoSandbox && (
+        <div className="mb-4 p-3 rounded-lg bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 text-xs font-medium text-teal-800 dark:text-teal-300">
+          Judge Demo Sandbox active: transfer approvals and receipt transitions run inside your isolated session with real safety checks without mutating shared inventory.
+        </div>
+      )}
 
       {!canAct && (
         <div className="mb-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs font-medium text-amber-800 dark:text-amber-300">

@@ -1,0 +1,23 @@
+# Narrowly scoped Gitleaks configuration for MedRelay AI.
+# Scans all commits and working files; only synthetic documentation/test assertions
+# that intentionally verify rejection of legacy strings are narrowly scoped.
+
+title = "MedRelay AI Gitleaks Config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "google-gemini-aq-key"
+description = "Modern Google/Gemini AQ-prefixed API or authorization token"
+regex = '''\bAQ\.[0-9A-Za-z\-_]{16,}'''
+
+[allowlist]
+description = "Narrow allowlist for non-secret synthetic identifiers and test fixtures"
+paths = [
+  '''^\.env\.example$''',
+]
+regexes = [
+  '''MEDRELAY_JWT_SECRET=\$\{MEDRELAY_JWT_SECRET\}''',
+  '''MEDRELAY_JWT_SECRET=\$\(openssl rand -hex 32\)''',
+]

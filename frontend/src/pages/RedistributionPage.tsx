@@ -9,12 +9,13 @@ import type { Medicine } from "../types";
 
 export const RedistributionPage: React.FC = () => {
   const { user } = useAuth();
-  const canPersist = user?.role === "admin" || user?.role === "pharmacist";
+  const canPersist = user?.role === "admin" || user?.role === "pharmacist" || user?.role === "demo_reviewer";
 
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [params] = useSearchParams();
   const [medId, setMedId] = useState(params.get("medicine_id") || "M001");
   const [result, setResult] = useState<any>(null);
+  const [proactive, setProactive] = useState<any>(null);
   const [planB, setPlanB] = useState<any>(null);
   const [closedRoute, setClosedRoute] = useState("R-F003-F001");
   const [declinedDonor, setDeclinedDonor] = useState("");
@@ -24,6 +25,7 @@ export const RedistributionPage: React.FC = () => {
 
   useEffect(() => {
     apiFetch<Medicine[]>("/api/medicines").then(setMedicines).catch(() => {});
+    apiFetch("/api/redistribution/proactive?horizon_days=10").then(setProactive).catch(() => {});
   }, []);
 
   const runOptimizer = async (persist: boolean) => {
@@ -37,7 +39,8 @@ export const RedistributionPage: React.FC = () => {
       });
       setResult(res);
       if (persist) {
-        setPersistedMsg(`Saved ${(res as any).proposals_created} transfer proposal(s) to Approvals & Safety queue.`);
+        const suffix = user?.role === "demo_reviewer" ? " (Isolated Judge Sandbox — shared server inventory untouched)" : "";
+        setPersistedMsg(`Saved ${(res as any).proposals_created} transfer proposal(s) to Approvals & Safety queue.${suffix}`);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Optimization failed");
@@ -207,6 +210,48 @@ export const RedistributionPage: React.FC = () => {
               </div>
             )}
           </div>
+
+          {proactive && proactive.candidates && proactive.candidates.length > 0 && (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold">Proactive Pre-Stockout Repositioning (F019 — {proactive.horizon_days}d Window)</h2>
+                  <p className="text-xs text-slate-500">
+                    Facilities holding remaining stock (&gt; 0 u) predicted to enter shortage soon. Advisory only — human approval required; inventory untouched.
+                  </p>
+                </div>
+              </div>
+              <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                {proactive.candidates.slice(0, 6).map((c: any) => (
+                  <div key={`${c.facility_id}-${c.medicine_id}`} className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold">{c.facility_id} · {c.medicine_id}</span>
+                      <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 font-semibold">
+                        {c.usable_stock} u ({c.days_remaining}d)
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">{c.facility_name} — {c.medicine_name}</div>
+                    <div className="text-[11px]">
+                      {c.proactive_transfers?.length > 0 ? (
+                        <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                          Suggested donor: {c.proactive_transfers[0].from_facility_id} (+{c.proactive_transfers[0].quantity} u)
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">{c.no_eligible_donor_reason || "No safe donor available"}</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMedId(c.medicine_id)}
+                      className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+                    >
+                      Inspect {c.medicine_id} in RippleGuard &rarr;
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {result.rejected_donors.length > 0 && (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">

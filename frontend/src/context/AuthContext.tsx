@@ -6,6 +6,7 @@ interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
   login: (username: string, password: string) => Promise<void>;
+  enterDemoSession: () => Promise<void>;
   logout: () => void;
 }
 
@@ -54,13 +55,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem("medrelay_user", JSON.stringify(u));
   };
 
+  const enterDemoSession = async () => {
+    const res = await apiFetch<TokenResponse>("/api/auth/demo-session", {
+      method: "POST",
+      body: JSON.stringify({ persona: "judge_reviewer" }),
+    });
+    setStoredToken(res.access_token);
+    const u: AuthUser = {
+      username: res.username,
+      full_name: res.full_name,
+      role: res.role,
+      facility_id: res.facility_id,
+    };
+    setUser(u);
+    localStorage.setItem("medrelay_user", JSON.stringify(u));
+  };
+
   const logout = () => {
     setStoredToken(null);
     localStorage.removeItem("medrelay_user");
     setUser(null);
   };
 
-  return <AuthContext.Provider value={{ user, loading, login, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, loading, login, enterDemoSession, logout }}>{children}</AuthContext.Provider>;
 };
 
 export function useAuth(): AuthContextValue {

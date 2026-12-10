@@ -378,6 +378,7 @@ def optimize_redistribution_for_medicine(
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = 5.0
+    solver.parameters.num_search_workers = 1
     solver.parameters.random_seed = 20261208
     status_code = solver.Solve(model)
     status_name = solver.StatusName(status_code)

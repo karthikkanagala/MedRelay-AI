@@ -11,6 +11,11 @@ interface CopilotStatus {
   active_mode: string;
   supported_languages: string[];
   authorized_tools_count: number;
+  gemini_budget?: {
+    total_requests_used: number;
+    max_total_requests: number;
+    remaining_requests: number;
+  };
 }
 
 interface ChatTurn {
@@ -89,8 +94,10 @@ export const CopilotPage: React.FC = () => {
           status && (
             <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950 text-xs font-semibold text-teal-800 dark:text-teal-300">
               <ShieldCheck className="w-3.5 h-3.5" />
-              {status.gemini_configured ? `Gemini (${status.gemini_model})` : "Offline Deterministic Mode"} •{" "}
-              {status.authorized_tools_count} Validated Tools
+              {status.gemini_configured
+                ? `Gemini (${status.gemini_model} · ${status.gemini_budget?.remaining_requests ?? 0}/${status.gemini_budget?.max_total_requests ?? 25} left)`
+                : "Offline Deterministic Mode"}{" "}
+              • {status.authorized_tools_count} Validated Tools
             </span>
           )
         }

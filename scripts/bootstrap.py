@@ -48,6 +48,10 @@ def main() -> None:
         )
     finally:
         db.close()
+        if engine.dialect.name == "sqlite":
+            with engine.begin() as conn:
+                conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+        engine.dispose()
 
 
 if __name__ == "__main__":

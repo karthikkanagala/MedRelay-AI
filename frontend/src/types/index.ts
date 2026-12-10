@@ -1,7 +1,7 @@
 export interface AuthUser {
   username: string;
   full_name: string;
-  role: "admin" | "pharmacist" | "auditor";
+  role: "admin" | "pharmacist" | "auditor" | "demo_reviewer";
   facility_id: string | null;
 }
 

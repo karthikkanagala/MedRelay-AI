@@ -78,6 +78,7 @@ class InventoryBatch(Base):
         CheckConstraint("reserved_quantity >= 0", name="ck_batch_reserved_nonneg"),
         CheckConstraint("reserved_quantity <= quantity", name="ck_batch_reserved_le_qty"),
         Index("ix_batch_fac_med", "facility_id", "medicine_id"),
+        Index("ix_batch_status_expiry", "quality_status", "expiry_date"),
     )
 
 
@@ -121,6 +122,7 @@ class HistoricalDemand(Base):
     __table_args__ = (
         UniqueConstraint("date", "facility_id", "medicine_id", name="uq_hist_date_fac_med"),
         Index("ix_hist_fac_med_date", "facility_id", "medicine_id", "date"),
+        Index("ix_hist_date", "date"),
     )
 
 
@@ -257,6 +259,7 @@ class StockoutAlert(Base):
 
     __table_args__ = (
         UniqueConstraint("as_of_date", "facility_id", "medicine_id", name="uq_alert_key"),
+        Index("ix_alert_date_sev", "as_of_date", "severity"),
     )
 
 
@@ -369,3 +372,7 @@ class AuditLog(Base):
     entity_type: Mapped[str] = mapped_column(String(64), nullable=False)
     entity_id: Mapped[str] = mapped_column(String(64), nullable=False)
     details_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+
+    __table_args__ = (
+        Index("ix_audit_action_id", "action", "id"),
+    )

@@ -239,6 +239,7 @@ def _solve_policy_cpsat(
     model.Maximize(sum(obj_terms))
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = 5.0
+    solver.parameters.num_search_workers = 1
     solver.parameters.random_seed = 20261208
     status_code = solver.Solve(model)
     status_name = solver.StatusName(status_code)
@@ -351,11 +352,12 @@ def compare_equity_policies(db: Session, medicine_id: str = "M001") -> Dict[str,
 
 
 def generate_proactive_repositioning(db: Session, *, horizon_days: int = 10) -> Dict[str, Any]:
-    """F019: Identify facilities entering moderate warning (4-10d) and suggest proactive pre-shortage transfers."""
+    """F019: Identify facilities approaching pre-stockout warning and suggest proactive transfers."""
     as_of = settings.sim_date
     alerts = db.scalars(
         select(StockoutAlert).where(
             StockoutAlert.as_of_date == as_of,
+            StockoutAlert.usable_stock > 0,
             StockoutAlert.days_remaining >= 3.5,
             StockoutAlert.days_remaining <= float(horizon_days),
         )
@@ -364,14 +366,21 @@ def generate_proactive_repositioning(db: Session, *, horizon_days: int = 10) -> 
     medicines = {m.medicine_id: m for m in db.scalars(select(Medicine)).all()}
 
     proactive_candidates = []
-    seen_meds = set()
-    for a in sorted(alerts, key=lambda x: x.days_remaining)[:15]:
+    opt_by_med: Dict[str, Dict[str, Any]] = {}
+    for a in sorted(alerts, key=lambda x: (x.days_remaining, x.facility_id, x.medicine_id))[:15]:
         med = medicines[a.medicine_id]
-        plan = None
-        if a.medicine_id not in seen_meds:
-            opt = _solve_policy_cpsat(db, a.medicine_id, "equity_first", as_of=as_of)
-            plan = [t for t in opt["transfers"] if t["to_facility_id"] == a.facility_id]
-            seen_meds.add(a.medicine_id)
+        if a.medicine_id not in opt_by_med:
+            opt_by_med[a.medicine_id] = _solve_policy_cpsat(db, a.medicine_id, "equity_first", as_of=as_of)
+        opt = opt_by_med[a.medicine_id]
+        plan = [t for t in opt["transfers"] if t["to_facility_id"] == a.facility_id]
+        donor_status = "TRANSFER_RECOMMENDED" if plan else "NO_ELIGIBLE_DONOR"
+        no_donor_reason = (
+            None
+            if plan
+            else (
+                "No donor facility holds safe post-reserve surplus with an eligible unexpired batch and authorized route."
+            )
+        )
         proactive_candidates.append(
             {
                 "facility_id": a.facility_id,
@@ -380,11 +389,22 @@ def generate_proactive_repositioning(db: Session, *, horizon_days: int = 10) -> 
                 "medicine_name": f"{med.generic_name} {med.strength}",
                 "days_remaining": a.days_remaining,
                 "usable_stock": a.usable_stock,
+                "is_pre_stockout": a.usable_stock > 0,
                 "adaptive_safety_stock": a.adaptive_safety_stock,
-                "proactive_transfers": plan or [],
+                "solver_status": opt["solver_status"],
+                "donor_status": donor_status,
+                "no_eligible_donor_reason": no_donor_reason,
+                "requires_human_approval": True,
+                "proactive_transfers": plan,
             }
         )
-    return {"as_of_date": as_of.isoformat(), "candidates": proactive_candidates}
+    return {
+        "as_of_date": as_of.isoformat(),
+        "horizon_days": horizon_days,
+        "requires_human_approval": True,
+        "inventory_mutated": False,
+        "candidates": proactive_candidates,
+    }
 
 
 def generate_plan_b(

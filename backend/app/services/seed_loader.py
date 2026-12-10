@@ -130,7 +130,7 @@ def load_seed_dataset(
     existing_batches = db.scalar(select(func.count()).select_from(InventoryBatch)) or 0
 
     if existing_facilities > 0 and existing_history > 0 and existing_batches > 0 and not force_reload:
-        users_created = seed_demo_users(db)
+        users_created = seed_demo_users(db, rotate_unconfigured=settings.is_production)
         db.commit()
         return {
             "status": "already_loaded",
@@ -409,7 +409,7 @@ def load_seed_dataset(
         if batch_sum != closing:
             raise ValueError(f"Batch total mismatch for {k}: batches={batch_sum}, closing={closing}")
 
-    users_created = seed_demo_users(db)
+    users_created = seed_demo_users(db, rotate_unconfigured=settings.is_production)
     record_audit(
         db,
         actor="system",

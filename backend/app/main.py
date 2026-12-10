@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 import datetime as dt
+import hmac
 import json
+import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
+from threading import BoundedSemaphore
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import desc, func, select
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import desc, func, select, text
 from sqlalchemy.orm import Session
 
-from backend.app.config import settings
+from backend.app.config import PROJECT_ROOT, settings
 from backend.app.database import Base, SessionLocal, engine, get_db
 from backend.app.models import (
     AuditLog,
@@ -38,6 +44,7 @@ from backend.app.schemas import (
     ConfirmImportRequest,
     CopilotRequest,
     CreateTransferProposalRequest,
+    DemoSessionRequest,
     LoginRequest,
     OfflineSyncRequest,
     OptimizeRedistributionRequest,
@@ -51,11 +58,13 @@ from backend.app.schemas import (
 )
 from backend.app.services.auth import (
     create_access_token,
+    create_demo_access_token,
     get_current_user,
     record_audit,
     require_roles,
     verify_password,
 )
+from backend.app.services.demo_sandbox import demo_sandbox
 from backend.app.services.copilot import ask_copilot
 from backend.app.services.digital_twin import run_digital_twin_simulation
 from backend.app.services.equity_planb import (
@@ -64,8 +73,10 @@ from backend.app.services.equity_planb import (
     generate_proactive_repositioning,
 )
 from backend.app.services.expiry import compute_advanced_expiry_intelligence, compute_expiry_shield_report
+from backend.app.services.gemini_guard import gemini_budget
 from backend.app.services.forecasting import (
     analyze_seasonal_demand,
+    clear_forecast_caches,
     estimate_censored_demand,
     explain_forecast_features,
     generate_forecasts_and_stockout_alerts,
@@ -75,6 +86,7 @@ from backend.app.services.forecasting import (
     safe_retrain_forecaster,
     train_and_evaluate_forecaster,
 )
+from backend.app.services.rate_limit import limit_requests
 from backend.app.services.governance import (
     create_transfer_proposal,
     recall_batch,
@@ -110,10 +122,13 @@ def ensure_system_initialized(db: Session) -> None:
     """Ensure schema, seed data, trained model, forecasts, alerts, and procurement recommendations exist."""
     Base.metadata.create_all(bind=engine)
     load_seed_dataset(db)
-    load_or_train_model_bundle(db)
     as_of = settings.sim_date
+    model_path = settings.artifacts_path / "demand_forecaster.joblib"
+    eval_path = settings.artifacts_path / "model_evaluation.json"
     fc_count = db.scalar(select(func.count()).select_from(DemandForecast).where(DemandForecast.as_of_date == as_of)) or 0
     al_count = db.scalar(select(func.count()).select_from(StockoutAlert).where(StockoutAlert.as_of_date == as_of)) or 0
+    if not model_path.is_file() or not eval_path.is_file():
+        load_or_train_model_bundle(db)
     if fc_count == 0 or al_count == 0:
         generate_forecasts_and_stockout_alerts(db, sim_date=as_of)
     pr_count = (
@@ -128,12 +143,52 @@ def ensure_system_initialized(db: Session) -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    settings.validate_runtime_security()
     db = SessionLocal()
     try:
         ensure_system_initialized(db)
     finally:
         db.close()
     yield
+
+
+def _require_maintenance_access(request: Request) -> None:
+    if settings.effective_admin_maintenance_enabled:
+        return
+    provided = request.headers.get("x-admin-key", "")
+    if settings.admin_key and hmac.compare_digest(provided, settings.admin_key):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Database reset and model retraining are disabled in the public hosted demo environment.",
+    )
+
+
+_heavy_compute_semaphore = BoundedSemaphore(2)
+
+
+def _limit_heavy_concurrency():
+    acquired = _heavy_compute_semaphore.acquire(timeout=15.0)
+    if not acquired:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Simulation and optimization queue is busy. Please retry shortly.",
+            headers={"Retry-After": "5"},
+        )
+    try:
+        yield
+    finally:
+        _heavy_compute_semaphore.release()
+
+
+async def _read_bounded_upload(file: UploadFile) -> bytes:
+    content = await file.read(settings.max_upload_bytes + 1)
+    if len(content) > settings.max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Uploaded file exceeds {settings.max_upload_bytes // (1024 * 1024)} MB demo limit.",
+        )
+    return content
 
 
 app = FastAPI(
@@ -153,20 +208,60 @@ app.add_middleware(
 
 
 @app.get("/api/health")
-def health(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def health(response: Response, db: Session = Depends(get_db)) -> Dict[str, Any]:
     eval_path = settings.artifacts_path / "model_evaluation.json"
+    model_path = settings.artifacts_path / "demand_forecaster.joblib"
+    try:
+        db.execute(text("SELECT 1"))
+        facilities = db.scalar(select(func.count()).select_from(Facility)) or 0
+        medicines = db.scalar(select(func.count()).select_from(Medicine)) or 0
+        batches = db.scalar(select(func.count()).select_from(InventoryBatch)) or 0
+        as_of = settings.sim_date
+        forecasts = (
+            db.scalar(select(func.count()).select_from(DemandForecast).where(DemandForecast.as_of_date == as_of)) or 0
+        )
+        alerts = (
+            db.scalar(select(func.count()).select_from(StockoutAlert).where(StockoutAlert.as_of_date == as_of)) or 0
+        )
+    except Exception as exc:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {
+            "status": "not_ready",
+            "ready": False,
+            "error": str(exc),
+        }
+
     eval_info = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.exists() else {}
+    ready = (
+        facilities > 0
+        and medicines > 0
+        and batches > 0
+        and forecasts > 0
+        and alerts > 0
+        and model_path.exists()
+        and eval_path.exists()
+    )
+    if not ready:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return {
-        "status": "ok",
+        "status": "ok" if ready else "not_ready",
+        "ready": ready,
+        "environment": settings.env,
+        "ephemeral_storage": settings.is_production,
+        "demo_mode_enabled": settings.demo_mode_enabled,
+        "admin_maintenance_enabled": settings.effective_admin_maintenance_enabled,
+        "gemini_enabled": bool(settings.gemini_api_key.strip()),
         "simulation_date": settings.simulation_date,
-        "facilities": db.scalar(select(func.count()).select_from(Facility)) or 0,
-        "medicines": db.scalar(select(func.count()).select_from(Medicine)) or 0,
-        "batches": db.scalar(select(func.count()).select_from(InventoryBatch)) or 0,
+        "facilities": facilities,
+        "medicines": medicines,
+        "batches": batches,
+        "forecasts": forecasts,
+        "alerts": alerts,
         "active_model": eval_info.get("best_model_name", "uninitialized"),
     }
 
 
-@app.post("/api/auth/login", response_model=TokenResponse)
+@app.post("/api/auth/login", response_model=TokenResponse, dependencies=[Depends(limit_requests("login", 20))])
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
     user = db.get(User, payload.username.strip())
     if user is None or not user.active or not verify_password(payload.password, user.password_hash):
@@ -188,6 +283,24 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
         full_name=user.full_name,
         role=user.role,
         facility_id=user.facility_id,
+    )
+
+
+@app.post("/api/auth/demo-session", response_model=TokenResponse, dependencies=[Depends(limit_requests("demo_session", 15))])
+def create_demo_session(payload: DemoSessionRequest | None = None) -> TokenResponse:
+    if not settings.demo_mode_enabled:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Public demonstration mode is disabled.")
+    persona = payload.persona if payload else "judge_reviewer"
+    session_id = uuid.uuid4().hex[:12]
+    token, demo_user = create_demo_access_token(session_id, persona=persona)
+    return TokenResponse(
+        access_token=token,
+        username=demo_user.username,
+        full_name=demo_user.full_name,
+        role=demo_user.role,
+        facility_id=demo_user.facility_id,
+        sandbox_isolated=True,
+        expires_in_minutes=settings.demo_token_expire_minutes,
     )
 
 
@@ -445,13 +558,13 @@ def inventory_reconciliation(
     return get_inventory_reconciliation_and_staleness(db)
 
 
-@app.post("/api/inventory/upload/preview")
+@app.post("/api/inventory/upload/preview", dependencies=[Depends(limit_requests("upload_preview", 15))])
 async def upload_preview(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("admin", "pharmacist")),
 ) -> Dict[str, Any]:
-    content = await file.read()
+    content = await _read_bounded_upload(file)
     return preview_inventory_upload(db, filename=file.filename or "upload.csv", content=content)
 
 
@@ -690,12 +803,30 @@ def expiry_shield(
     return compute_expiry_shield_report(db, horizon_days=horizon_days)
 
 
-@app.post("/api/redistribution/optimize")
+@app.post(
+    "/api/redistribution/optimize",
+    dependencies=[Depends(limit_requests("redistribution_optimize", 30)), Depends(_limit_heavy_concurrency)],
+)
 def run_redistribution_optimizer(
     payload: OptimizeRedistributionRequest,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    if user.role == "demo_reviewer":
+        res = optimize_redistribution_for_medicine(
+            db,
+            payload.medicine_id,
+            horizon_days=payload.horizon_days,
+            actor=user.username,
+            persist_proposals=False,
+        )
+        if payload.persist_proposals:
+            sid = getattr(user, "demo_session_id", user.username)
+            res["proposals_created"] = demo_sandbox.create_proposals_from_optimizer(
+                db, sid, opt_result=res, actor=user.username
+            )
+            res["sandbox_isolated"] = True
+        return res
     if payload.persist_proposals and user.role not in ("admin", "pharmacist"):
         raise HTTPException(status_code=403, detail="Auditor role cannot persist new transfer proposals")
     return optimize_redistribution_for_medicine(
@@ -712,8 +843,11 @@ def list_transfer_proposals(
     status_filter: Optional[str] = Query(default=None),
     medicine_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> List[Dict[str, Any]]:
+    if user.role == "demo_reviewer":
+        sid = getattr(user, "demo_session_id", user.username)
+        return demo_sandbox.list_proposals(db, sid, status_filter=status_filter, medicine_id=medicine_id)
     facilities = {f.facility_id: f.name for f in db.scalars(select(Facility)).all()}
     medicines = {m.medicine_id: m for m in db.scalars(select(Medicine)).all()}
     q = select(TransferProposal).order_by(desc(TransferProposal.created_at))
@@ -785,8 +919,26 @@ def transition_proposal(
     proposal_id: str,
     payload: TransitionRequest,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("admin", "pharmacist")),
+    user: User = Depends(require_roles("admin", "pharmacist", "demo_reviewer")),
 ) -> Dict[str, Any]:
+    if user.role == "demo_reviewer":
+        sid = getattr(user, "demo_session_id", user.username)
+        updated = demo_sandbox.transition_proposal(
+            db,
+            sid,
+            proposal_id=proposal_id,
+            target_status=payload.target_status,
+            user=user,
+            reason=payload.reason,
+        )
+        return {
+            "proposal_id": updated["proposal_id"],
+            "status": updated["status"],
+            "approved_by": updated["approved_by"],
+            "safety_verified": updated["safety_verified"],
+            "updated_at": updated["updated_at"],
+            "sandbox_isolated": True,
+        }
     prop = transition_transfer_state(
         db,
         proposal_id=proposal_id,
@@ -807,8 +959,11 @@ def transition_proposal(
 def get_transfer_safety_report(
     proposal_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    if user.role == "demo_reviewer":
+        sid = getattr(user, "demo_session_id", user.username)
+        return demo_sandbox.get_safety_report(db, sid, proposal_id)
     prop = db.get(TransferProposal, proposal_id)
     if prop is None:
         raise HTTPException(status_code=404, detail="Transfer proposal not found")
@@ -912,7 +1067,10 @@ def list_purchase_orders(
     ]
 
 
-@app.post("/api/simulations/run")
+@app.post(
+    "/api/simulations/run",
+    dependencies=[Depends(limit_requests("simulations_run", 30)), Depends(_limit_heavy_concurrency)],
+)
 def run_simulation(
     payload: SimulationRequest,
     db: Session = Depends(get_db),
@@ -930,7 +1088,7 @@ def run_simulation(
         recalled_batch_id=payload.recalled_batch_id,
         seed=payload.seed,
         actor=user.username,
-        persist_run=True,
+        persist_run=(user.role != "demo_reviewer"),
     )
 
 
@@ -997,8 +1155,11 @@ def list_audit_logs(
     limit: int = Query(default=100, ge=1, le=500),
     action: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> List[Dict[str, Any]]:
+    if user.role == "demo_reviewer":
+        sid = getattr(user, "demo_session_id", user.username)
+        return demo_sandbox.list_audit_logs(db, sid, limit=limit, action=action)
     q = select(AuditLog).order_by(desc(AuditLog.id))
     if action:
         q = q.where(AuditLog.action == action)
@@ -1018,15 +1179,18 @@ def list_audit_logs(
     ]
 
 
-@app.post("/api/admin/reset")
+@app.post("/api/admin/reset", dependencies=[Depends(limit_requests("admin_maintenance", 5))])
 def admin_reset(
     payload: ResetDatabaseRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
+    _require_maintenance_access(request)
     if not payload.confirm:
         raise HTTPException(status_code=400, detail="Explicit confirm=true is required to reset the database.")
     res = load_seed_dataset(db, force_reload=True, confirm_reset=True)
+    clear_forecast_caches()
     eval_res = train_and_evaluate_forecaster(db)
     gen_res = generate_forecasts_and_stockout_alerts(db)
     proc_res = generate_procurement_recommendations(db, persist=True)
@@ -1145,12 +1309,14 @@ def model_monitoring(
     return get_model_monitoring_status(db)
 
 
-@app.post("/api/models/safe-retrain")
+@app.post("/api/models/safe-retrain", dependencies=[Depends(limit_requests("admin_maintenance", 5))])
 def model_safe_retrain(
+    request: Request,
     force_replace: bool = Query(default=False),
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
+    _require_maintenance_access(request)
     res = safe_retrain_forecaster(db, force_replace=force_replace)
     record_audit(
         db,
@@ -1165,7 +1331,7 @@ def model_safe_retrain(
     return res
 
 
-@app.get("/api/equity/compare")
+@app.get("/api/equity/compare", dependencies=[Depends(_limit_heavy_concurrency)])
 def equity_compare(
     medicine_id: str = Query(default="M001"),
     db: Session = Depends(get_db),
@@ -1183,7 +1349,10 @@ def proactive_repositioning(
     return generate_proactive_repositioning(db, horizon_days=horizon_days)
 
 
-@app.post("/api/redistribution/plan-b")
+@app.post(
+    "/api/redistribution/plan-b",
+    dependencies=[Depends(limit_requests("plan_b", 30)), Depends(_limit_heavy_concurrency)],
+)
 def run_plan_b(
     payload: PlanBRequest,
     db: Session = Depends(get_db),
@@ -1221,18 +1390,21 @@ def procurement_advanced(
 
 
 @app.get("/api/copilot/status")
-def copilot_status(_user: User = Depends(get_current_user)) -> Dict[str, Any]:
-    has_key = bool(settings.gemini_api_key.strip())
+def copilot_status(user: User = Depends(get_current_user)) -> Dict[str, Any]:
+    session_key = getattr(user, "demo_session_id", None) or user.username
+    budget = gemini_budget.status(session_key=session_key)
+    has_key = budget["gemini_configured"]
     return {
         "gemini_configured": has_key,
         "gemini_model": settings.gemini_model,
         "active_mode": "gemini_free_tier" if has_key else "local_deterministic",
         "supported_languages": ["en", "te", "hi"],
         "authorized_tools_count": 12,
+        "gemini_budget": budget,
     }
 
 
-@app.post("/api/copilot/ask")
+@app.post("/api/copilot/ask", dependencies=[Depends(limit_requests("copilot_ask", 30))])
 def copilot_ask(
     payload: CopilotRequest,
     db: Session = Depends(get_db),
@@ -1240,16 +1412,17 @@ def copilot_ask(
 ) -> Dict[str, Any]:
     try:
         res = ask_copilot(db, query=payload.query, user=user, language=payload.language)
-        record_audit(
-            db,
-            actor=user.username,
-            role=user.role,
-            action="COPILOT_QUERY",
-            entity_type="copilot",
-            entity_id=res.get("mode", "local"),
-            details={"tools": res.get("tools_executed", []), "language": payload.language},
-        )
-        db.commit()
+        if user.role != "demo_reviewer":
+            record_audit(
+                db,
+                actor=user.username,
+                role=user.role,
+                action="COPILOT_QUERY",
+                entity_type="copilot",
+                entity_id=res.get("mode", "local"),
+                details={"tools": res.get("tools_executed", []), "language": payload.language},
+            )
+            db.commit()
         return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1263,14 +1436,22 @@ def truststock_scores(
     return compute_trust_stock_scores(db)
 
 
-@app.post("/api/inventory/smart-import/preview")
+@app.post("/api/inventory/smart-import/preview", dependencies=[Depends(limit_requests("smart_import", 15))])
 async def smart_import_preview(
     file: UploadFile = File(...),
+    ocr_mode: str = Query(default="auto"),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("admin", "pharmacist")),
+    user: User = Depends(require_roles("admin", "pharmacist", "demo_reviewer")),
 ) -> Dict[str, Any]:
-    content = await file.read()
-    return extract_document_preview(db, filename=file.filename or "document.csv", content=content)
+    content = await _read_bounded_upload(file)
+    session_key = getattr(user, "demo_session_id", None) or user.username
+    return extract_document_preview(
+        db,
+        filename=file.filename or "document.csv",
+        content=content,
+        ocr_mode=ocr_mode,
+        session_key=session_key,
+    )
 
 
 @app.post("/api/inventory/qr-decode")
@@ -1286,8 +1467,13 @@ def qr_decode(
 def offline_sync(
     payload: OfflineSyncRequest,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("admin", "pharmacist")),
+    user: User = Depends(require_roles("admin", "pharmacist", "demo_reviewer")),
 ) -> Dict[str, Any]:
+    if user.role == "demo_reviewer":
+        sid = getattr(user, "demo_session_id", user.username)
+        return demo_sandbox.sync_offline_sandbox(
+            db, sid, records=[r.model_dump() for r in payload.records]
+        )
     return sync_offline_records(db, records=[r.model_dump() for r in payload.records], user=user)
 
 
@@ -1316,7 +1502,7 @@ def impact_outcome_learning(
     return compute_outcome_learning(db, medicine_id=medicine_id)
 
 
-@app.get("/api/impact/export/pdf")
+@app.get("/api/impact/export/pdf", dependencies=[Depends(limit_requests("impact_export", 20))])
 def export_impact_pdf(
     medicine_id: Optional[str] = Query(default="M001"),
     horizon_days: int = Query(default=30, ge=7, le=90),
@@ -1333,7 +1519,7 @@ def export_impact_pdf(
     )
 
 
-@app.get("/api/impact/export/csv")
+@app.get("/api/impact/export/csv", dependencies=[Depends(limit_requests("impact_export", 20))])
 def export_impact_csv(
     medicine_id: Optional[str] = Query(default="M001"),
     horizon_days: int = Query(default=30, ge=7, le=90),
@@ -1349,17 +1535,54 @@ def export_impact_csv(
     )
 
 
-@app.post("/api/orchestrate")
+@app.post(
+    "/api/orchestrate",
+    dependencies=[Depends(limit_requests("orchestrate", 20)), Depends(_limit_heavy_concurrency)],
+)
 def run_orchestration(
     payload: OrchestrateRequest,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     if payload.persist_proposals and user.role not in ("admin", "pharmacist"):
-        raise HTTPException(status_code=403, detail="Auditor role cannot persist proposals")
+        raise HTTPException(status_code=403, detail="Current role cannot persist proposals to shared inventory")
     return run_automatic_intelligence_pipeline(
         db,
         medicine_id=payload.medicine_id,
         user=user,
-        persist_proposals=payload.persist_proposals,
+        persist_proposals=(payload.persist_proposals and user.role in ("admin", "pharmacist")),
     )
+
+
+@app.api_route(
+    "/api/{rest_of_path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+    include_in_schema=False,
+)
+def unknown_api_route(rest_of_path: str) -> Response:
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"API endpoint not found: /api/{rest_of_path}")
+
+
+FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
+FRONTEND_ASSETS = FRONTEND_DIST / "assets"
+
+if FRONTEND_ASSETS.is_dir():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS), name="frontend-assets")
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_spa(full_path: str):
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"API endpoint not found: /{full_path}")
+    index_file = FRONTEND_DIST / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Frontend build not found. Run 'npm run build' inside frontend/ or use Vite dev server.",
+        )
+    if full_path:
+        dist_root = FRONTEND_DIST.resolve()
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        if candidate.is_relative_to(dist_root) and candidate.is_file():
+            return FileResponse(candidate)
+    return FileResponse(index_file)

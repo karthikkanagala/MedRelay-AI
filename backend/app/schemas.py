@@ -10,6 +10,10 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class DemoSessionRequest(BaseModel):
+    persona: str = Field(default="judge_reviewer", pattern=r"^(judge_reviewer|demo_reviewer)$")
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -17,6 +21,8 @@ class TokenResponse(BaseModel):
     full_name: str
     role: str
     facility_id: Optional[str] = None
+    sandbox_isolated: bool = False
+    expires_in_minutes: Optional[int] = None
 
 
 class TransferItemInput(BaseModel):

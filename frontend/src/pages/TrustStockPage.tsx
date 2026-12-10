@@ -41,13 +41,15 @@ interface TrustPayload {
 
 export const TrustStockPage: React.FC = () => {
   const { user } = useAuth();
-  const canEdit = user?.role === "admin" || user?.role === "pharmacist";
+  const canEdit = user?.role === "admin" || user?.role === "pharmacist" || user?.role === "demo_reviewer";
+  const canCommitImport = user?.role === "admin" || user?.role === "pharmacist";
 
   const [data, setData] = useState<TrustPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // SmartImport state
+  const [ocrMode, setOcrMode] = useState<"auto" | "tesseract" | "gemini">("auto");
   const [importPreview, setImportPreview] = useState<any>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
 
@@ -98,7 +100,7 @@ export const TrustStockPage: React.FC = () => {
     const fd = new FormData();
     fd.append("file", file);
     try {
-      const res = await apiFetch("/api/inventory/smart-import/preview", { method: "POST", body: fd });
+      const res = await apiFetch(`/api/inventory/smart-import/preview?ocr_mode=${encodeURIComponent(ocrMode)}`, { method: "POST", body: fd });
       setImportPreview(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "SmartImport failed");
@@ -205,30 +207,64 @@ export const TrustStockPage: React.FC = () => {
             Uploaded files are treated as untrusted input (≤5 MB) and require manual verification before saving.
           </p>
           {canEdit && (
-            <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold">
-              <Upload className="w-3.5 h-3.5" />
-              <span>Select Document to Extract</span>
-              <input type="file" accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg" className="hidden" onChange={handleSmartUpload} />
-            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="OCR extraction mode"
+                value={ocrMode}
+                onChange={(e) => setOcrMode(e.target.value as "auto" | "tesseract" | "gemini")}
+                className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"
+              >
+                <option value="auto">Auto (Local OCR + Gemini fallback)</option>
+                <option value="tesseract">Local Tesseract Only</option>
+                <option value="gemini">Gemini Multimodal Only</option>
+              </select>
+              <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Select Document to Extract</span>
+                <input type="file" accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg,.webp" className="hidden" onChange={handleSmartUpload} />
+              </label>
+            </div>
           )}
           {importMsg && <div className="text-xs font-semibold text-emerald-700">{importMsg}</div>}
           {importPreview && (
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-teal-400 text-xs space-y-1.5">
               <div className="font-bold">{importPreview.filename} ({importPreview.extraction_method || "tabular"})</div>
-              <div>Valid: {importPreview.valid_count} • Errors: {importPreview.error_count}</div>
+              <div>
+                Valid: {importPreview.valid_count} • Restricted: {importPreview.restricted_count || 0} • Review: {importPreview.review_count || 0} • Errors: {importPreview.error_count}
+              </div>
+              {importPreview.diagnostics?.blur_detected && (
+                <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  Blur warning detected (variance {importPreview.diagnostics.blur_variance}) — verify extracted fields carefully.
+                </div>
+              )}
               <div className="text-[11px] text-slate-500">{importPreview.note}</div>
               {importPreview.valid_rows?.length > 0 && (
                 <ul className="max-h-48 overflow-auto divide-y" aria-label="Extracted inventory rows">
-                  {importPreview.valid_rows.map((row: {batch_id: string; facility_id: string; medicine_id: string; quantity: number; expiry_date: string; quality_status: string}) =>
+                  {importPreview.valid_rows.map((row: {batch_id: string; facility_id: string; medicine_id: string; quantity: number; expiry_date: string; quality_status: string; transferable_safe?: boolean}) =>
                     <li key={row.batch_id} className="py-1 break-words">
                       {row.facility_id} · {row.medicine_id} · {row.batch_id} · {row.quantity} units · {row.expiry_date} · {row.quality_status}
+                      {row.transferable_safe === false && " (NON-TRANSFERABLE)"}
                     </li>)}
                 </ul>
               )}
-              {importPreview.can_commit && (
+              {importPreview.errors?.length > 0 && (
+                <ul className="max-h-36 overflow-auto divide-y text-red-700 dark:text-red-300 text-[11px]" aria-label="Import validation flags">
+                  {importPreview.errors.slice(0, 10).map((err: {row: number; batch_id: string; disposition?: string; errors: string[]}, i: number) => (
+                    <li key={`${err.row}-${i}`} className="py-1 break-words">
+                      Row {err.row} ({err.batch_id || "NO-BATCH"}): {err.errors.join("; ")}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {importPreview.can_commit && canCommitImport && (
                 <button onClick={handleConfirmSmartImport} className="px-3 py-1 rounded bg-teal-600 text-white font-semibold">
                   Verify &amp; Commit
                 </button>
+              )}
+              {importPreview.can_commit && !canCommitImport && (
+                <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  Preview only in Judge Demo Sandbox — saving new batches requires an authorized Pharmacist or Admin account.
+                </div>
               )}
             </div>
           )}

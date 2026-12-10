@@ -185,12 +185,16 @@ def main() -> int:
 
         run_check("truststock_and_copilot_fallback", _chk_trust_copilot)
 
-    # 11. RBAC Authorization check via TestClient
+    # 11. RBAC Authorization check via TestClient using temporary ephemeral auditor token
     def _chk_rbac():
+        from backend.app.services.auth import create_access_token
+
+        with SessionLocal() as s:
+            auditor = s.get(User, "auditor")
+            assert auditor is not None
+            token = create_access_token(auditor)
         client = TestClient(app)
-        r = client.post("/api/auth/login", json={"username": "auditor", "password": "MedRelayAudit!2026"})
-        assert r.status_code == 200
-        hdr = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        hdr = {"Authorization": f"Bearer {token}"}
         forb = client.post("/api/redistribution/optimize", json={"medicine_id": "M001", "persist_proposals": True}, headers=hdr)
         assert forb.status_code == 403
         return {"auditor_persist_status": forb.status_code}

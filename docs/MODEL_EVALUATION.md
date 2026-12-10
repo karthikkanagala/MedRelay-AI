@@ -16,7 +16,7 @@
 | `moving_average_7d` | 1.5337 | 21.86% | 2.5749 | 1.5008 | 22.64% | 2.5363 | No |
 | `moving_average_14d` | 1.4899 | 21.23% | 2.5198 | 1.4642 | 22.09% | 2.4858 | No |
 | `seasonal_naive_7d` | 1.5764 | 22.47% | 2.8047 | 1.5947 | 24.06% | 2.8802 | No |
-| **`xgboost_cpu`** | **1.1559** | **16.47%** | **2.0724** | **1.1766** | **17.75%** | **2.1041** | **Yes** |
+| **`xgboost_cpu`** | **1.1584** | **16.51%** | **2.0762** | **1.1715** | **17.68%** | **2.0922** | **Yes** |
 
 ## Multi-Horizon Uncertainty Communication
 - **7-day & 14-day horizons**: Driven primarily by recent 7–28 day demand lags and weekday/weekend seasonality.

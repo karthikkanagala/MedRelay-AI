@@ -22,7 +22,7 @@ const DICT: Record<Language, Record<string, string>> = {
     audit: "Audit History",
     settings: "Guided Demo & Settings",
     simClock: "Sim Clock: 08/12/2026 IST",
-    syntheticBanner: "Simulated Indian Healthcare Network (Andhra Pradesh / Godavari) — Offline ₹0 Mode",
+    syntheticBanner: "Temporary Synthetic Demo (AP / Godavari) — Shared state; runtime changes may reset on restart",
   },
   te: {
     commandCentre: "కమాండ్ సెంటర్ (Command Centre)",

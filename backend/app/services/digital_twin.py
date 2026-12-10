@@ -7,7 +7,7 @@ import uuid
 from typing import Any, Dict, List, Tuple
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import delete, desc, select
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
@@ -508,6 +508,12 @@ def run_digital_twin_simulation(
             entity_id=run_id,
             details={"scenario_id": scenario_id, "medicine_id": medicine_id, "seed": seed},
         )
+        # Bound runtime SQLite growth on ephemeral container filesystems (keep newest 50 runs).
+        stale_ids = db.scalars(
+            select(SimulationRun.run_id).order_by(desc(SimulationRun.created_at)).offset(50)
+        ).all()
+        if stale_ids:
+            db.execute(delete(SimulationRun).where(SimulationRun.run_id.in_(stale_ids)))
         db.commit()
 
     return payload
