@@ -448,7 +448,7 @@ def test_inventory_quality_malformed_uploads_ocr_and_offline_conflicts(trace_env
         assert inventory_quality.decode_batch_qr_payload(db, payload_text=b_row.batch_id)["format"] == "EXISTING_BATCH_LOOKUP"
         assert inventory_quality.decode_batch_qr_payload(db, payload_text="UNKNOWN-CODE")["decoded"] is False
 
-        # Text register line parser + mocked Gemini multimodal structured extractor
+        # Text register line parser + ambiguous O-vs-0 safety check + mocked Gemini multimodal extractor
         parsed_lines = inventory_quality._parse_text_lines_to_rows(
             [
                 "facility_id, medicine_id, batch_id, quantity, expiry_date, quality_status",
@@ -461,6 +461,31 @@ def test_inventory_quality_malformed_uploads_ocr_and_offline_conflicts(trace_env
         assert len(parsed_lines) == 4
         assert parsed_lines[0]["quantity"] == "45"
         assert parsed_lines[2]["quantity"] is None
+
+        ambig_rows = inventory_quality._parse_text_lines_to_rows(
+            [
+                "FOO1, M001, B-AMBIG-FOO1, 45, 2027-08-15, usable",
+                "F001, MOO1, B-AMBIG-MOO1, 20, 2027-08-15, usable",
+            ]
+        )
+        assert len(ambig_rows) == 2 and ambig_rows[0]["facility_id"] == "FOO1" and ambig_rows[1]["medicine_id"] == "MOO1"
+        ambig_preview = inventory_quality._validate_structured_rows(
+            db, filename="ambig.png", raw_rows=ambig_rows, extraction_method="tesseract_local_ocr"
+        )
+        assert ambig_preview["valid_count"] == 0 and ambig_preview["error_count"] == 2
+        assert ambig_preview["can_commit"] is False
+        assert any("FOO1" in msg for err in ambig_preview["errors"] for msg in err["errors"])
+        assert any("MOO1" in msg for err in ambig_preview["errors"] for msg in err["errors"])
+        assert db.get(InventoryBatch, "B-AMBIG-FOO1") is None
+        commit_res = inventory_quality.confirm_inventory_upload(
+            db,
+            preview_id=ambig_preview["preview_id"],
+            confirm=True,
+            user=User(username="admin", full_name="Admin", role="admin", facility_id="F011", password_hash="x", active=True),
+        )
+        assert commit_res["inserted_batches"] == 0
+        assert db.get(InventoryBatch, "B-AMBIG-FOO1") is None
+        assert db.get(InventoryBatch, "B-AMBIG-MOO1") is None
 
         monkeypatch.setattr(
             inventory_quality,

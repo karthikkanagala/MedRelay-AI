@@ -200,34 +200,94 @@ jobs:
               assert st_priv == 403, f"Expected 403 on {priv_path}, got {st_priv}"
           print("SANDBOX_ISOLATION_AND_RBAC=PASS")
 
-          # Actual local Tesseract OCR smoke test using a container-generated synthetic typed register PNG
-          png_script = (
-              "import io, sys; from PIL import Image, ImageDraw, ImageFont; "
-              "img=Image.new('RGB',(1100,220),'white'); d=ImageDraw.Draw(img); "
-              "f=ImageFont.load_default(size=30); "
-              "d.text((30,35),'facility_id, medicine_id, batch_id, quantity, expiry_date, quality_status',fill='black',font=f); "
-              "d.text((30,105),'F001, M001, B-LINUX-OCR-1, 45, 2027-08-15, usable',fill='black',font=f); "
-              "buf=io.BytesIO(); img.save(buf,format='PNG'); sys.stdout.buffer.write(buf.getvalue())"
-          )
-          png_bytes = subprocess.check_output(["docker", "exec", "medrelay-verify", "python", "-c", png_script])
-          boundary = f"----ContainerFormBoundary{uuid.uuid4().hex}"
-          mp_body = (
-              f"--{boundary}\r\n"
-              f'Content-Disposition: form-data; name="file"; filename="linux_ocr_smoke.png"\r\n'
-              f"Content-Type: image/png\r\n\r\n"
-          ).encode("utf-8") + png_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
-          st_ocr, _, raw_ocr, t_ocr = http_req(
-              "/api/inventory/smart-import/preview?ocr_mode=tesseract",
-              method="POST",
-              body=mp_body,
-              headers={**hdr_a, "Content-Type": f"multipart/form-data; boundary={boundary}"},
-          )
-          assert st_ocr == 200, f"OCR smoke failed {st_ocr}: {raw_ocr}"
+          # Actual local Tesseract OCR smoke tests (positive valid register + negative FOO1 safety check)
+          import glob
+          import os
+          font_candidates = [
+              "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+              "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
+              "/usr/share/fonts/truetype/freefont/FreeMono.ttf",
+          ]
+          font_path = next((p for p in font_candidates if os.path.isfile(p)), None)
+          if font_path is None:
+              discovered = sorted(glob.glob("/usr/share/fonts/**/*Mono*.ttf", recursive=True))
+              font_path = discovered[0] if discovered else None
+          assert font_path is not None, "No reproducible monospace TTF font available on runner"
+          print(f"OCR_TEST_FONT={font_path}")
+          with open(font_path, "rb") as ff:
+              font_bytes = ff.read()
+
+          def render_register_png(row_line: str) -> bytes:
+              png_script = (
+                  "import io, sys; from PIL import Image, ImageDraw, ImageFont; "
+                  "font_bytes = sys.stdin.buffer.read(); "
+                  "hdr_font = ImageFont.truetype(io.BytesIO(font_bytes), 28); "
+                  "row_font = ImageFont.truetype(io.BytesIO(font_bytes), 38); "
+                  "img = Image.new('RGB', (1560, 340), '#FFFFFF'); "
+                  "d = ImageDraw.Draw(img); "
+                  "d.text((60, 60), 'facility_id, medicine_id, batch_id, quantity, expiry_date, quality_status', fill='#000000', font=hdr_font); "
+                  f"d.text((60, 170), {row_line!r}, fill='#000000', font=row_font); "
+                  "buf = io.BytesIO(); img.save(buf, format='PNG', dpi=(300, 300)); "
+                  "sys.stdout.buffer.write(buf.getvalue())"
+              )
+              return subprocess.check_output(
+                  ["docker", "exec", "-i", "medrelay-verify", "python", "-c", png_script],
+                  input=font_bytes,
+              )
+
+          def post_ocr_preview(filename: str, png_bytes: bytes):
+              boundary = f"----ContainerFormBoundary{uuid.uuid4().hex}"
+              mp_body = (
+                  f"--{boundary}\r\n"
+                  f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                  f"Content-Type: image/png\r\n\r\n"
+              ).encode("utf-8") + png_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+              return http_req(
+                  "/api/inventory/smart-import/preview?ocr_mode=tesseract",
+                  method="POST",
+                  body=mp_body,
+                  headers={**hdr_a, "Content-Type": f"multipart/form-data; boundary={boundary}"},
+              )
+
+          pos_png = render_register_png("F001, M001, B-LINUX-OCR-1, 45, 2027-08-15, usable")
+          st_ocr, _, raw_ocr, t_ocr = post_ocr_preview("linux_ocr_smoke.png", pos_png)
+          assert st_ocr == 200, f"Positive OCR smoke failed {st_ocr}: {raw_ocr}"
           ocr_json = json.loads(raw_ocr.decode("utf-8"))
           assert ocr_json["extraction_method"] == "tesseract_local_ocr", f"Unexpected OCR method: {ocr_json}"
-          assert ocr_json["valid_count"] == 1, f"OCR did not parse expected valid row: {ocr_json}"
+          assert ocr_json["valid_count"] == 1 and ocr_json["error_count"] == 0, f"Unexpected OCR counts: {ocr_json}"
+          assert ocr_json["can_commit"] is True
+          row0 = ocr_json["valid_rows"][0]
+          assert row0["facility_id"] == "F001", row0
+          assert row0["medicine_id"] == "M001", row0
+          assert row0["batch_id"] == "B-LINUX-OCR-1", row0
+          assert row0["quantity"] == 45, row0
+          assert row0["expiry_date"] == "2027-08-15", row0
+          assert row0["quality_status"] == "usable", row0
           latencies["tesseract_ocr_ms"] = round(t_ocr, 1)
-          print("TESSERACT_OCR_SMOKE=PASS", json.dumps({"method": ocr_json["extraction_method"], "valid_count": ocr_json["valid_count"], "raw_lines": ocr_json.get("raw_lines_scanned")}))
+          print("TESSERACT_OCR_SMOKE=PASS", json.dumps({"method": ocr_json["extraction_method"], "valid_count": ocr_json["valid_count"], "row": row0}))
+
+          # Negative OCR safety regression: ambiguous identifier FOO1 must be rejected, never coerced to F001
+          neg_png = render_register_png("FOO1, M001, B-LINUX-BAD-1, 45, 2027-08-15, usable")
+          st_bad, _, raw_bad, _ = post_ocr_preview("linux_ocr_ambiguous_foo1.png", neg_png)
+          assert st_bad == 200, f"Negative OCR preview failed {st_bad}: {raw_bad}"
+          bad_json = json.loads(raw_bad.decode("utf-8"))
+          assert bad_json["valid_count"] == 0 and bad_json["error_count"] >= 1, bad_json
+          assert bad_json["can_commit"] is False, bad_json
+          assert any("FOO1" in msg for err in bad_json.get("errors", []) for msg in err.get("errors", [])), bad_json
+
+          # Verify demo session cannot commit previews and neither smoke batch entered inventory
+          st_commit_denied, _, _, _ = http_req(
+              "/api/inventory/upload/confirm",
+              method="POST",
+              body={"preview_id": ocr_json["preview_id"], "confirm": True},
+              headers=hdr_a,
+          )
+          assert st_commit_denied == 403, f"Expected 403 commit denial for demo session, got {st_commit_denied}"
+          f001_batches = json.loads(http_req("/api/inventory/batches?facility_id=F001", headers=hdr_a)[2])
+          batch_ids = {b["batch_id"] for b in f001_batches}
+          assert "B-LINUX-OCR-1" not in batch_ids and "B-LINUX-BAD-1" not in batch_ids
+          print("OCR_NEGATIVE_SAFETY_AND_PREVIEW_ISOLATION=PASS")
 
           # Two concurrent representative API requests
           with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
