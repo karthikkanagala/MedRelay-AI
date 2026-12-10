@@ -1,0 +1,272 @@
+name: MedRelay AI Linux Container Verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  container-verify:
+    name: Production Dockerfile Build & Runtime Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build production Docker image
+        run: |
+          t0=$(date +%s%3N)
+          docker build -t medrelay-ai:verify .
+          t1=$(date +%s%3N)
+          build_ms=$((t1 - t0))
+          image_bytes=$(docker image inspect medrelay-ai:verify --format '{{.Size}}')
+          image_mb=$(python3 -c "print(f'{${image_bytes} / (1024 * 1024):.2f}')")
+          echo "CONTAINER_BUILD_MS=${build_ms}"
+          echo "CONTAINER_IMAGE_BYTES=${image_bytes}"
+          echo "CONTAINER_IMAGE_MB=${image_mb}"
+          docker images medrelay-ai:verify
+
+      - name: Verify image contents, non-root user, Tesseract, artifacts & zero baked secrets
+        run: |
+          # Verify no runtime secrets or .env files are baked into image layers
+          docker image inspect medrelay-ai:verify --format '{{range .Config.Env}}{{println .}}{{end}}' | python3 - <<'EOF'
+          import re, sys
+          data = sys.stdin.read()
+          assert "MEDRELAY_JWT_SECRET=" not in data, "JWT secret found in image env"
+          assert not re.search(r"MEDRELAY_GEMINI_API_KEY=\S+", data), "Non-empty Gemini key in image env"
+          assert not re.search(r"(AIza[0-9A-Za-z\-_]{10,}|AQ\.[0-9A-Za-z\-_]{16,})", data), "API key pattern in image env"
+          print("IMAGE_ENV_SECRET_CHECK=PASS")
+          EOF
+
+          # Verify non-root execution, built dist/, seed data, SQLite DB, XGBoost model, and Tesseract binary
+          docker run --rm medrelay-ai:verify sh -c '
+            set -eu
+            uid=$(id -u)
+            uname=$(whoami)
+            echo "CONTAINER_UID=${uid} CONTAINER_USER=${uname}"
+            test "${uid}" -ne 0
+            test -f /app/frontend/dist/index.html
+            test -f /app/data/seed/manifest.json
+            test -f /app/artifacts/medrelay.db
+            test -f /app/artifacts/demand_forecaster.joblib
+            test -f /app/artifacts/model_evaluation.json
+            test ! -e /app/.env
+            tess_path=$(command -v tesseract)
+            echo "TESSERACT_BIN=${tess_path}"
+            tesseract --version | head -n 2
+            python -c "import fastapi, uvicorn, sqlalchemy, pandas, numpy, sklearn, xgboost, ortools, networkx, PIL, google.genai; print(\"PYTHON_IMPORTS=OK\")"
+          '
+
+          # Verify production fails closed when MEDRELAY_JWT_SECRET is missing
+          if docker run --rm medrelay-ai:verify python -c "from backend.app.config import settings; settings.validate_runtime_security()"; then
+            echo "ERROR: Container unexpectedly allowed empty production JWT secret"
+            exit 1
+          fi
+          echo "MISSING_JWT_REJECTED=PASS"
+
+      - name: Start container (1 CPU, 1 GiB RAM, port 8080, temp JWT, Gemini off) & verify runtime
+        run: |
+          TEMP_JWT=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')
+          echo "::add-mask::${TEMP_JWT}"
+
+          t_boot0=$(date +%s%3N)
+          docker run -d --name medrelay-verify \
+            -p 127.0.0.1:8080:8080 \
+            --cpus="1.0" --memory="1g" --memory-swap="1g" \
+            -e MEDRELAY_JWT_SECRET="${TEMP_JWT}" \
+            -e MEDRELAY_GEMINI_API_KEY="" \
+            medrelay-ai:verify
+
+          python3 - <<'EOF'
+          import concurrent.futures
+          import json
+          import re
+          import subprocess
+          import time
+          import urllib.error
+          import urllib.request
+          import uuid
+
+          BASE = "http://127.0.0.1:8080"
+
+          def http_req(path, *, method="GET", body=None, headers=None, timeout=20):
+              hdrs = dict(headers or {})
+              data = None
+              if body is not None:
+                  if isinstance(body, (dict, list)):
+                      data = json.dumps(body).encode("utf-8")
+                      hdrs.setdefault("Content-Type", "application/json")
+                  else:
+                      data = body
+              req = urllib.request.Request(f"{BASE}{path}", data=data, headers=hdrs, method=method)
+              t0 = time.perf_counter()
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as resp:
+                      raw = resp.read()
+                      return resp.status, {k.lower(): v for k, v in resp.headers.items()}, raw, (time.perf_counter() - t0) * 1000.0
+              except urllib.error.HTTPError as err:
+                  raw = err.read()
+                  return err.code, {k.lower(): v for k, v in err.headers.items()}, raw, (time.perf_counter() - t0) * 1000.0
+
+          # Wait for container /api/health readiness (max 60s)
+          t_wait0 = time.perf_counter()
+          health = None
+          while (time.perf_counter() - t_wait0) < 60.0:
+              try:
+                  st, _, raw, _ = http_req("/api/health", timeout=3)
+                  if st == 200:
+                      health = json.loads(raw.decode("utf-8"))
+                      if health.get("ready"):
+                          break
+              except Exception:
+                  pass
+              time.sleep(0.25)
+
+          startup_ms = round((time.perf_counter() - t_wait0) * 1000.0, 1)
+          assert health and health.get("ready") is True, f"Container failed health readiness: {health}"
+          assert health["environment"] == "production"
+          assert health["gemini_enabled"] is False
+          assert health["admin_maintenance_enabled"] is False
+          assert health["demo_mode_enabled"] is True
+          assert health["facilities"] == 15 and health["medicines"] == 30 and health["batches"] == 897
+          print(f"STARTUP_READY_MS={startup_ms}")
+          print("HEALTH_JSON=", json.dumps(health))
+
+          # React landing page, static JS bundle & SPA fallback routing + JSON 404
+          st, hdrs, landing_html, _ = http_req("/")
+          assert st == 200 and "text/html" in hdrs.get("content-type", "").lower()
+          html_text = landing_html.decode("utf-8")
+          assert "MedRelay" in html_text
+          bundle_matches = re.findall(r'/assets/[^"\']+\.js', html_text)
+          assert bundle_matches, "Missing JS asset reference in index.html"
+          st_js, _, js_raw, _ = http_req(bundle_matches[0])
+          assert st_js == 200 and len(js_raw) > 1000
+
+          for spa_route in ("/command-centre", "/redistribution", "/truststock"):
+              st_r, hdr_r, body_r, _ = http_req(spa_route)
+              assert st_r == 200 and "text/html" in hdr_r.get("content-type", "").lower() and "MedRelay" in body_r.decode("utf-8")
+
+          st_404, hdr_404, body_404, _ = http_req("/api/unknown-container-route")
+          assert st_404 == 404 and "application/json" in hdr_404.get("content-type", "").lower()
+          print("SPA_AND_API_404=PASS")
+
+          # Interactive demo authentication (two isolated sessions)
+          st_a, _, raw_a, t_login = http_req("/api/auth/demo-session", method="POST", body={"persona": "judge_reviewer"})
+          st_b, _, raw_b, _ = http_req("/api/auth/demo-session", method="POST", body={"persona": "judge_reviewer"})
+          assert st_a == 200 and st_b == 200
+          tok_a = json.loads(raw_a.decode("utf-8"))["access_token"]
+          tok_b = json.loads(raw_b.decode("utf-8"))["access_token"]
+          hdr_a = {"Authorization": f"Bearer {tok_a}"}
+          hdr_b = {"Authorization": f"Bearer {tok_b}"}
+
+          # Representative endpoints + latencies
+          latencies = {"demo_login_ms": round(t_login, 1)}
+          for name, method, path, payload in [
+              ("command_centre_ms", "GET", "/api/command-centre", None),
+              ("forecasts_series_ms", "GET", "/api/forecasts/series?facility_id=F001&medicine_id=M001", None),
+              ("expiry_shield_ms", "GET", "/api/expiry-shield/advanced?horizon_days=30", None),
+              ("redistribution_opt_ms", "POST", "/api/redistribution/optimize", {"medicine_id": "M001", "horizon_days": 14, "persist_proposals": False}),
+              ("proactive_repos_ms", "GET", "/api/redistribution/proactive?horizon_days=10", None),
+              ("procurement_ms", "GET", "/api/procurement/advanced?medicine_id=M001", None),
+              ("copilot_status_ms", "GET", "/api/copilot/status", None),
+              ("copilot_ask_ms", "POST", "/api/copilot/ask", {"query": "Predict stockouts for F001 ORS", "language": "en"}),
+          ]:
+              st_e, _, raw_e, elapsed = http_req(path, method=method, body=payload, headers=hdr_a)
+              assert st_e == 200, f"{path} failed with {st_e}: {raw_e[:200]}"
+              latencies[name] = round(elapsed, 1)
+              if name == "copilot_status_ms":
+                  assert json.loads(raw_e)["active_mode"] == "local_deterministic"
+              if name == "copilot_ask_ms":
+                  ask_json = json.loads(raw_e)
+                  assert ask_json["mode"] == "local_deterministic" and ask_json["tools_executed"]
+
+          # Sandbox session isolation & privilege restrictions
+          st_p, _, raw_p, _ = http_req("/api/redistribution/optimize", method="POST", body={"medicine_id": "M001", "horizon_days": 14, "persist_proposals": True}, headers=hdr_a)
+          assert st_p == 200 and json.loads(raw_p)["proposals_created"] >= 1
+          props_a = json.loads(http_req("/api/redistribution/proposals?medicine_id=M001", headers=hdr_a)[2])
+          props_b = json.loads(http_req("/api/redistribution/proposals?medicine_id=M001", headers=hdr_b)[2])
+          assert any("-SBX-" in p["proposal_id"] for p in props_a)
+          assert not any("-SBX-" in p["proposal_id"] for p in props_b), "Sandbox proposals leaked across demo sessions"
+
+          for priv_method, priv_path, priv_body in [
+              ("POST", "/api/admin/reset", {"confirm": True}),
+              ("POST", "/api/models/safe-retrain", None),
+              ("POST", "/api/inventory/batches/B-F003-M001-1/recall", {"reason": "demo-blocked"}),
+          ]:
+              st_priv, _, _, _ = http_req(priv_path, method=priv_method, body=priv_body, headers=hdr_a)
+              assert st_priv == 403, f"Expected 403 on {priv_path}, got {st_priv}"
+          print("SANDBOX_ISOLATION_AND_RBAC=PASS")
+
+          # Actual local Tesseract OCR smoke test using a container-generated synthetic typed register PNG
+          png_script = (
+              "import io, sys; from PIL import Image, ImageDraw, ImageFont; "
+              "img=Image.new('RGB',(1100,220),'white'); d=ImageDraw.Draw(img); "
+              "f=ImageFont.load_default(size=30); "
+              "d.text((30,35),'facility_id, medicine_id, batch_id, quantity, expiry_date, quality_status',fill='black',font=f); "
+              "d.text((30,105),'F001, M001, B-LINUX-OCR-1, 45, 2027-08-15, usable',fill='black',font=f); "
+              "buf=io.BytesIO(); img.save(buf,format='PNG'); sys.stdout.buffer.write(buf.getvalue())"
+          )
+          png_bytes = subprocess.check_output(["docker", "exec", "medrelay-verify", "python", "-c", png_script])
+          boundary = f"----ContainerFormBoundary{uuid.uuid4().hex}"
+          mp_body = (
+              f"--{boundary}\r\n"
+              f'Content-Disposition: form-data; name="file"; filename="linux_ocr_smoke.png"\r\n'
+              f"Content-Type: image/png\r\n\r\n"
+          ).encode("utf-8") + png_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+          st_ocr, _, raw_ocr, t_ocr = http_req(
+              "/api/inventory/smart-import/preview?ocr_mode=tesseract",
+              method="POST",
+              body=mp_body,
+              headers={**hdr_a, "Content-Type": f"multipart/form-data; boundary={boundary}"},
+          )
+          assert st_ocr == 200, f"OCR smoke failed {st_ocr}: {raw_ocr}"
+          ocr_json = json.loads(raw_ocr.decode("utf-8"))
+          assert ocr_json["extraction_method"] == "tesseract_local_ocr", f"Unexpected OCR method: {ocr_json}"
+          assert ocr_json["valid_count"] == 1, f"OCR did not parse expected valid row: {ocr_json}"
+          latencies["tesseract_ocr_ms"] = round(t_ocr, 1)
+          print("TESSERACT_OCR_SMOKE=PASS", json.dumps({"method": ocr_json["extraction_method"], "valid_count": ocr_json["valid_count"], "raw_lines": ocr_json.get("raw_lines_scanned")}))
+
+          # Two concurrent representative API requests
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+              t_c0 = time.perf_counter()
+              f1 = pool.submit(http_req, "/api/command-centre", headers=hdr_a)
+              f2 = pool.submit(http_req, "/api/equity/compare?medicine_id=M001", headers=hdr_a)
+              r1 = f1.result()
+              r2 = f2.result()
+              conc_ms = round((time.perf_counter() - t_c0) * 1000.0, 1)
+          assert r1[0] == 200 and r2[0] == 200
+          latencies["concurrent_two_req_ms"] = conc_ms
+          print("CONCURRENT_REQUESTS=PASS", f"statuses=({r1[0]},{r2[0]})", json.dumps(latencies))
+
+          # Capture live container memory & CPU stats under active workload
+          stats = subprocess.check_output(
+              ["docker", "stats", "--no-stream", "--format", "{{json .}}", "medrelay-verify"],
+              text=True,
+          ).strip()
+          print("CONTAINER_STATS=", stats)
+          EOF
+
+      - name: Verify graceful shutdown & inspect logs
+        if: always()
+        run: |
+          if docker ps -a --format '{{.Names}}' | grep -qx 'medrelay-verify'; then
+            t_stop0=$(date +%s%3N)
+            docker stop -t 15 medrelay-verify || true
+            t_stop1=$(date +%s%3N)
+            exit_code=$(docker inspect medrelay-verify --format '{{.State.ExitCode}}' || echo "unknown")
+            oom_killed=$(docker inspect medrelay-verify --format '{{.State.OOMKilled}}' || echo "unknown")
+            echo "GRACEFUL_STOP_MS=$((t_stop1 - t_stop0)) EXIT_CODE=${exit_code} OOM_KILLED=${oom_killed}"
+            docker logs --tail 40 medrelay-verify || true
+            test "${oom_killed}" = "false"
+            test "${exit_code}" = "0"
+          fi
+
+      - name: Cleanup local container & test image
+        if: always()
+        run: |
+          docker rm -f medrelay-verify >/dev/null 2>&1 || true
+          docker rmi -f medrelay-ai:verify >/dev/null 2>&1 || true
+          echo "CLEANUP=COMPLETE"
