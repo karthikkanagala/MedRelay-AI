@@ -20,8 +20,9 @@ from backend.app.models import (
     TransportRoute,
     User,
 )
-from backend.app.services.forecasting import refresh_inventory_alerts
 from backend.app.services.auth import record_audit
+from backend.app.services.cache_utils import bump_cache_epoch
+from backend.app.services.forecasting import refresh_inventory_alerts
 from backend.app.services.safety_validator import verify_transfer_safety
 
 ALLOWED_TRANSITIONS = {
@@ -93,7 +94,8 @@ def create_transfer_proposal(
 
     for it in items:
         batch = db.get(InventoryBatch, it["batch_id"])
-        assert batch is not None
+        if batch is None:
+            raise HTTPException(status_code=404, detail=f"Batch {it['batch_id']} not found")
         if (batch.expiry_date - as_of).days <= 30:
             rescue_units += int(it["quantity"])
         db.add(
@@ -116,6 +118,7 @@ def create_transfer_proposal(
         details={"quantity": total_qty, "items": items},
     )
     db.commit()
+    bump_cache_epoch()
     db.refresh(prop)
     return prop
 
@@ -349,6 +352,7 @@ def transition_transfer_state(
         refresh_inventory_alerts(db, {(prop.from_facility_id, prop.medicine_id), (prop.to_facility_id, prop.medicine_id)})
     if commit:
         db.commit()
+        bump_cache_epoch()
     else:
         db.flush()
     db.refresh(prop)
@@ -399,6 +403,7 @@ def recall_batch(db: Session, *, batch_id: str, reason: str, user: User) -> Dict
         details={"reason": reason, "cancelled_proposals": released_proposals},
     )
     db.commit()
+    bump_cache_epoch()
     return {
         "batch_id": batch_id,
         "quality_status": batch.quality_status,

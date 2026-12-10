@@ -155,7 +155,7 @@ export const InventoryPage: React.FC = () => {
         subtitle="Batch-level FEFO ledger, transaction reconciliation, staleness detection, and validated CSV/Excel import"
         actions={
           canEdit && (
-            <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold transition">
+            <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition">
               <Upload className="w-4 h-4" />
               <span>Upload CSV / Excel</span>
               <input type="file" accept=".csv,.xlsx" className="hidden" onChange={handleFileUpload} />
@@ -217,7 +217,7 @@ export const InventoryPage: React.FC = () => {
               {preview.can_commit && (
                 <button
                   onClick={handleConfirmUpload}
-                  className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+                  className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
                 >
                   Confirm &amp; Commit ({preview.valid_count} rows)
                 </button>
@@ -243,6 +243,7 @@ export const InventoryPage: React.FC = () => {
 
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 mb-5 flex flex-wrap gap-3">
         <select
+          aria-label="Filter batches by facility"
           value={facFilter}
           onChange={(e) => setFacFilter(e.target.value)}
           className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"
@@ -255,6 +256,7 @@ export const InventoryPage: React.FC = () => {
           ))}
         </select>
         <select
+          aria-label="Filter batches by medicine"
           value={medFilter}
           onChange={(e) => setMedFilter(e.target.value)}
           className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"
@@ -267,6 +269,7 @@ export const InventoryPage: React.FC = () => {
           ))}
         </select>
         <select
+          aria-label="Filter batches by quality status"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"
@@ -283,7 +286,7 @@ export const InventoryPage: React.FC = () => {
 
       {!loading && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
+          <div tabIndex={0} role="region" aria-label="Inventory batches table" className="overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                 <tr>
@@ -356,6 +359,7 @@ export const InventoryPage: React.FC = () => {
             </p>
             <input
               type="text"
+              aria-label="Batch recall reason"
               value={recallReason}
               onChange={(e) => setRecallReason(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm mb-4"

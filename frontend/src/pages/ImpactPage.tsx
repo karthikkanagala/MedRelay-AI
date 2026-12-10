@@ -54,6 +54,7 @@ export const ImpactPage: React.FC = () => {
         actions={
           <div className="flex flex-wrap gap-2">
             <select
+              aria-label="Select medicine scope for impact analytics"
               value={scope}
               onChange={(e) => setScope(e.target.value)}
               className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
@@ -61,7 +62,7 @@ export const ImpactPage: React.FC = () => {
               <option value="M001">M001 — Oral Rehydration Salts (Demo)</option>
               <option value="">All 30 Medicines (Network-Wide)</option>
             </select>
-            <button onClick={() => downloadReport("pdf")} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-teal-600 text-white text-xs font-semibold">
+            <button onClick={() => downloadReport("pdf")} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold">
               <Download className="w-3.5 h-3.5" />
               <span>Export PDF</span>
             </button>

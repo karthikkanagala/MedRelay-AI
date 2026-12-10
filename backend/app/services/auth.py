@@ -81,7 +81,7 @@ def create_demo_access_token(session_id: str, persona: str = "judge_reviewer") -
         password_hash="",
         active=True,
     )
-    setattr(demo_user, "demo_session_id", session_id)
+    demo_user.demo_session_id = session_id
     return token, demo_user
 
 
@@ -156,8 +156,8 @@ def get_current_user(
             settings.effective_jwt_secret,
             algorithms=[settings.jwt_algorithm],
         )
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+    except jwt.PyJWTError as err:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token") from err
 
     if payload.get("is_demo") is True and payload.get("role") == "demo_reviewer":
         if not settings.demo_mode_enabled:
@@ -173,7 +173,7 @@ def get_current_user(
             password_hash="",
             active=True,
         )
-        setattr(demo_user, "demo_session_id", sid)
+        demo_user.demo_session_id = sid
         return demo_user
 
     username = payload.get("sub")

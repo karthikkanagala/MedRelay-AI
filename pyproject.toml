@@ -1,0 +1,33 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 130
+extend-exclude = [".venv", "artifacts", "frontend/node_modules", "frontend/dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "I", "W", "S", "PIE", "PERF", "PLC", "PLW", "SIM"]
+ignore = [
+    "B008",   # FastAPI Depends()/Query()/File() in default arguments is idiomatic
+    "E501",   # Long narrative/SQL strings are wrapped where practical
+    "PERF203",
+    "PERF401",
+    "PLC0415", # Intentional lazy imports for startup performance / circular avoidance
+    "PLW0603", # Explicit singletons initialized under module lock
+]
+
+[tool.ruff.lint.per-file-ignores]
+"backend/tests/**" = ["S101", "S105", "S106", "S108", "B017", "E402", "SIM112", "F841"]
+"scripts/**" = ["E402", "S101", "S105", "S112", "E701", "E702", "S311", "BLE001"]
+"scripts/check_secrets.py" = ["E402", "S105", "S112", "BLE001", "S603", "S607"]
+"backend/app/config.py" = ["E402", "S105"]
+"backend/app/schemas.py" = ["S105"]
+"backend/app/services/auth.py" = ["S105", "S106"]
+"backend/app/services/safety_validator.py" = ["S105"]
+"backend/app/services/forecasting.py" = ["S311"]
+"backend/app/services/inventory_quality.py" = ["S105", "S603", "S607"]
+"backend/app/services/seed_loader.py" = ["S603", "S607"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+filterwarnings = [
+    "ignore::DeprecationWarning:google.*",
+]

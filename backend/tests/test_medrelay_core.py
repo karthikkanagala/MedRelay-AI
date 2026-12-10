@@ -1,18 +1,16 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import os
 import secrets
-from pathlib import Path
 from typing import Dict
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import sessionmaker
 
-from backend.app.config import PROJECT_ROOT, settings
+from backend.app.config import settings
 from backend.app.database import Base, get_db
 from backend.app.main import app
 from backend.app.models import (
@@ -23,20 +21,15 @@ from backend.app.models import (
     InventoryReservation,
     Medicine,
     StockoutAlert,
-    TransferProposal,
 )
-from backend.app.services.auth import seed_demo_users
 from backend.app.services.digital_twin import run_digital_twin_simulation
 from backend.app.services.expiry import compute_expiry_shield_report, simulate_fefo_consumption
 from backend.app.services.forecasting import (
     generate_forecasts_and_stockout_alerts,
     train_and_evaluate_forecaster,
 )
-from backend.app.services.governance import recall_batch, transition_transfer_state
 from backend.app.services.inventory_quality import (
-    confirm_inventory_upload,
     get_inventory_reconciliation_and_staleness,
-    preview_inventory_upload,
 )
 from backend.app.services.procurement import generate_procurement_recommendations
 from backend.app.services.redistribution import optimize_redistribution_for_medicine

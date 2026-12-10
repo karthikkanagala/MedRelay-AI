@@ -218,7 +218,7 @@ export const TrustStockPage: React.FC = () => {
                 <option value="tesseract">Local Tesseract Only</option>
                 <option value="gemini">Gemini Multimodal Only</option>
               </select>
-              <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold">
+              <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold">
                 <Upload className="w-3.5 h-3.5" />
                 <span>Select Document to Extract</span>
                 <input type="file" accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg,.webp" className="hidden" onChange={handleSmartUpload} />
@@ -257,7 +257,7 @@ export const TrustStockPage: React.FC = () => {
                 </ul>
               )}
               {importPreview.can_commit && canCommitImport && (
-                <button onClick={handleConfirmSmartImport} className="px-3 py-1 rounded bg-teal-600 text-white font-semibold">
+                <button onClick={handleConfirmSmartImport} className="px-3 py-1 rounded bg-teal-700 hover:bg-teal-800 text-white font-semibold">
                   Verify &amp; Commit
                 </button>
               )}
@@ -277,6 +277,7 @@ export const TrustStockPage: React.FC = () => {
             <span>QR / Batch Identifier Decoder</span>
           </div>
           <input
+            aria-label="QR or batch identifier payload"
             value={qrInput}
             onChange={(e) => setQrInput(e.target.value)}
             className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono"
@@ -307,11 +308,13 @@ export const TrustStockPage: React.FC = () => {
           </div>
           <div className="flex gap-2">
             <input
+              aria-label="Offline cycle count batch ID"
               value={offBatchId}
               onChange={(e) => setOffBatchId(e.target.value)}
               className="flex-1 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono"
             />
             <input
+              aria-label="Offline cycle count quantity"
               type="number"
               value={offQty}
               onChange={(e) => setOffQty(Number(e.target.value))}
@@ -326,7 +329,7 @@ export const TrustStockPage: React.FC = () => {
               <button
                 onClick={() => handleSyncOffline().catch(e => setCountError(e.message))}
                 disabled={offlineQueue.length === 0}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-semibold disabled:opacity-50"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold disabled:opacity-50"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>Sync to Server</span>
@@ -362,7 +365,7 @@ export const TrustStockPage: React.FC = () => {
           </div>
           <span className="text-[11px] text-slate-500">{data.disclaimer}</span>
         </div>
-        <div className="overflow-x-auto">
+        <div tabIndex={0} role="region" aria-label="Facility TrustStock reliability table" className="overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500 rounded-lg">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
               <tr>

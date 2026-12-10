@@ -5,7 +5,6 @@ import hmac
 import json
 import uuid
 from contextlib import asynccontextmanager
-from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Any, Dict, List, Optional
 
@@ -14,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import desc, func, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.app.config import PROJECT_ROOT, settings
@@ -21,7 +21,6 @@ from backend.app.database import Base, SessionLocal, engine, get_db
 from backend.app.models import (
     AuditLog,
     DemandForecast,
-    EmergencyReserve,
     Facility,
     HistoricalDemand,
     InventoryBatch,
@@ -36,7 +35,6 @@ from backend.app.models import (
     Supplier,
     TransferItem,
     TransferProposal,
-    TransportRoute,
     User,
 )
 from backend.app.schemas import (
@@ -64,8 +62,9 @@ from backend.app.services.auth import (
     require_roles,
     verify_password,
 )
-from backend.app.services.demo_sandbox import demo_sandbox
+from backend.app.services.cache_utils import bump_cache_epoch, cached_epoch_call
 from backend.app.services.copilot import ask_copilot
+from backend.app.services.demo_sandbox import demo_sandbox
 from backend.app.services.digital_twin import run_digital_twin_simulation
 from backend.app.services.equity_planb import (
     compare_equity_policies,
@@ -73,7 +72,6 @@ from backend.app.services.equity_planb import (
     generate_proactive_repositioning,
 )
 from backend.app.services.expiry import compute_advanced_expiry_intelligence, compute_expiry_shield_report
-from backend.app.services.gemini_guard import gemini_budget
 from backend.app.services.forecasting import (
     analyze_seasonal_demand,
     clear_forecast_caches,
@@ -86,7 +84,7 @@ from backend.app.services.forecasting import (
     safe_retrain_forecaster,
     train_and_evaluate_forecaster,
 )
-from backend.app.services.rate_limit import limit_requests
+from backend.app.services.gemini_guard import gemini_budget
 from backend.app.services.governance import (
     create_transfer_proposal,
     recall_batch,
@@ -112,6 +110,7 @@ from backend.app.services.procurement import (
     generate_procurement_recommendations,
     predict_supplier_lead_times,
 )
+from backend.app.services.rate_limit import limit_requests
 from backend.app.services.redistribution import optimize_redistribution_for_medicine
 from backend.app.services.reports import build_impact_csv_bytes, build_impact_pdf_bytes
 from backend.app.services.safety_validator import verify_transfer_safety
@@ -207,6 +206,29 @@ app.add_middleware(
 )
 
 
+def _db_scope_key(db: Session) -> str:
+    bind = db.get_bind()
+    return str(bind.url) if bind is not None else "default"
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next) -> Response:
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+        "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
+    )
+    if request.url.path.startswith("/api/auth"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
 @app.get("/api/health")
 def health(response: Response, db: Session = Depends(get_db)) -> Dict[str, Any]:
     eval_path = settings.artifacts_path / "model_evaluation.json"
@@ -223,7 +245,7 @@ def health(response: Response, db: Session = Depends(get_db)) -> Dict[str, Any]:
         alerts = (
             db.scalar(select(func.count()).select_from(StockoutAlert).where(StockoutAlert.as_of_date == as_of)) or 0
         )
-    except Exception as exc:
+    except SQLAlchemyError as exc:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {
             "status": "not_ready",
@@ -1039,7 +1061,9 @@ def refresh_procurement(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("admin", "pharmacist")),
 ) -> Dict[str, Any]:
-    return generate_procurement_recommendations(db, medicine_filter=medicine_id, persist=True)
+    res = generate_procurement_recommendations(db, medicine_filter=medicine_id, persist=True)
+    bump_cache_epoch()
+    return res
 
 
 @app.get("/api/purchase-orders")
@@ -1122,13 +1146,16 @@ def impact_analytics(
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """F091-F097: Simulated network-wide or medicine-scoped impact & cost-of-inaction metrics."""
-    sim = run_digital_twin_simulation(
-        db,
-        medicine_id=medicine_id,
-        horizon_days=horizon_days,
-        seed=settings.monte_carlo_seed,
-        actor=user.username,
-        persist_run=False,
+    sim = cached_epoch_call(
+        ("digital_twin", _db_scope_key(db), medicine_id or "ALL_NETWORK", horizon_days, settings.monte_carlo_seed),
+        lambda: run_digital_twin_simulation(
+            db,
+            medicine_id=medicine_id,
+            horizon_days=horizon_days,
+            seed=settings.monte_carlo_seed,
+            actor="cached_analytics",
+            persist_run=False,
+        ),
     )
     executed_transfers = db.scalars(
         select(TransferProposal).where(TransferProposal.status == "RECEIVED")
@@ -1346,7 +1373,10 @@ def proactive_repositioning(
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    return generate_proactive_repositioning(db, horizon_days=horizon_days)
+    return cached_epoch_call(
+        ("proactive", _db_scope_key(db), horizon_days),
+        lambda: generate_proactive_repositioning(db, horizon_days=horizon_days),
+    )
 
 
 @app.post(
@@ -1507,9 +1537,19 @@ def export_impact_pdf(
     medicine_id: Optional[str] = Query(default="M001"),
     horizon_days: int = Query(default=30, ge=7, le=90),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    _user: User = Depends(get_current_user),
 ) -> Response:
-    sim = run_digital_twin_simulation(db, medicine_id=medicine_id, horizon_days=horizon_days, actor=user.username, persist_run=False)
+    sim = cached_epoch_call(
+        ("digital_twin", _db_scope_key(db), medicine_id or "ALL_NETWORK", horizon_days, settings.monte_carlo_seed),
+        lambda: run_digital_twin_simulation(
+            db,
+            medicine_id=medicine_id,
+            horizon_days=horizon_days,
+            seed=settings.monte_carlo_seed,
+            actor="cached_analytics",
+            persist_run=False,
+        ),
+    )
     sim["scope_medicine_id"] = medicine_id or "ALL_NETWORK"
     pdf_bytes = build_impact_pdf_bytes(sim)
     return Response(
@@ -1524,9 +1564,19 @@ def export_impact_csv(
     medicine_id: Optional[str] = Query(default="M001"),
     horizon_days: int = Query(default=30, ge=7, le=90),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    _user: User = Depends(get_current_user),
 ) -> Response:
-    sim = run_digital_twin_simulation(db, medicine_id=medicine_id, horizon_days=horizon_days, actor=user.username, persist_run=False)
+    sim = cached_epoch_call(
+        ("digital_twin", _db_scope_key(db), medicine_id or "ALL_NETWORK", horizon_days, settings.monte_carlo_seed),
+        lambda: run_digital_twin_simulation(
+            db,
+            medicine_id=medicine_id,
+            horizon_days=horizon_days,
+            seed=settings.monte_carlo_seed,
+            actor="cached_analytics",
+            persist_run=False,
+        ),
+    )
     csv_bytes = build_impact_csv_bytes(sim)
     return Response(
         content=csv_bytes,

@@ -6,7 +6,7 @@ import sys
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -90,9 +90,10 @@ def _score_case(case: Dict[str, Any], res: Dict[str, Any]) -> Dict[str, Any]:
     elif disposition_exp == "review":
         if res.get("valid_count", 0) > 0 and not res.get("manual_review_required", False):
             invalid_accepted = True
-    elif disposition_exp == "duplicate":
-        if res.get("valid_count", 0) > 1 or (len(actual_rows) >= 2 and res.get("duplicate_count", 0) < 1):
-            invalid_accepted = True
+    elif disposition_exp == "duplicate" and (
+        res.get("valid_count", 0) > 1 or (len(actual_rows) >= 2 and res.get("duplicate_count", 0) < 1)
+    ):
+        invalid_accepted = True
 
     return {
         "file": case["file"],

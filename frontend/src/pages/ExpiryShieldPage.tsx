@@ -61,10 +61,10 @@ export const ExpiryShieldPage: React.FC = () => {
       {/* Rescue Calendar (F028) */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
         <div className="flex items-center gap-2 mb-3">
-          <Calendar className="w-4 h-4 text-teal-600" />
+          <Calendar className="w-4 h-4 text-teal-700 dark:text-teal-400" />
           <h2 className="text-base font-bold">Medicine Rescue Calendar &amp; Root-Cause Diagnosis (F028 &amp; F029)</h2>
         </div>
-        <div className="overflow-x-auto">
+        <div tabIndex={0} role="region" aria-label="Medicine rescue calendar table" className="overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500 rounded-lg">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
               <tr>
@@ -100,7 +100,7 @@ export const ExpiryShieldPage: React.FC = () => {
           <ShieldAlert className="w-4 h-4 text-amber-600" />
           <h2 className="text-base font-bold">Destination-Verified Rescue Matches (F024 &amp; F027)</h2>
         </div>
-        <div className="overflow-x-auto">
+        <div tabIndex={0} role="region" aria-label="Destination-verified rescue matches table" className="overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500 rounded-lg">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
               <tr>

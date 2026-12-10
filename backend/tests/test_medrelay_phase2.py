@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import json
-import hashlib
 import os
 import secrets
 from typing import Dict
@@ -272,10 +272,11 @@ def test_orchestration_atlas_exports_and_model_monitoring(p2_env):
         assert "accepted" in retrain_res
 
 def test_recall_lineage_dispatch_and_alert_refresh(p2_env):
+    from fastapi import HTTPException
     from sqlalchemy import select
+
     from backend.app.models import InventoryBatch, StockoutAlert, TransportRoute, User
     from backend.app.services.governance import create_transfer_proposal, recall_batch, transition_transfer_state
-    from fastapi import HTTPException
 
     with p2_env["Session"]() as db:
         user = db.get(User, "admin")
@@ -344,9 +345,10 @@ def test_offline_revision_conflicts_and_route_selection(p2_env):
 
 
 def test_local_register_image_preview(p2_env):
-    from pathlib import Path
     import os
     import shutil
+    from pathlib import Path
+
     from PIL import Image, ImageDraw, ImageFont
 
     font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/arial.ttf"

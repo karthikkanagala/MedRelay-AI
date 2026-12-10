@@ -45,4 +45,4 @@ Command: `.\.venv\Scripts\python.exe scripts/evaluate_ocr.py --modes tesseract,a
 
 ## 3. Remaining Scope Before Full Verification
 1. Evaluate physical **genuine human handwritten mock register photographs** under normal and angled/low-lighting conditions (directory `artifacts/ocr-fixtures/handwritten/` was absent from the test pack).
-2. Re-run `evaluate_ocr.py --modes gemini` across remaining fixtures (`05, 06, 08, 10`) on a fresh daily quota window if 10/10 direct Gemini scores are desired outside the initial 25-request test cap (`24/25` used).
+2. Re-run `evaluate_ocr.py --modes gemini` across remaining fixtures (`05, 06, 08, 10`) on a fresh daily quota window if 10/10 direct Gemini scores are desired outside the experimental budget (`24` generation attempts + `1` model metadata lookup = `25` cumulative HTTP calls).

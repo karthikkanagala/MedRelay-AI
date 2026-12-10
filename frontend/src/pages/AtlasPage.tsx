@@ -75,7 +75,7 @@ export const AtlasPage: React.FC = () => {
           </div>
           <div>
             <div className="text-xs text-slate-500">Simulated Combined Unmet (14d)</div>
-            <div className="text-xl font-bold text-emerald-600">{outcome.simulated_14d_combined_unmet} u</div>
+            <div className="text-xl font-bold text-emerald-700 dark:text-emerald-400">{outcome.simulated_14d_combined_unmet} u</div>
           </div>
           <div className="sm:col-span-3 text-xs text-slate-500">{outcome.calibration_note}</div>
         </div>
@@ -96,7 +96,7 @@ export const AtlasPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm overflow-x-auto">
+      <div tabIndex={0} role="region" aria-label="Facility shortage history table" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500">
         <h2 className="text-sm font-bold mb-3">Facility Shortage History &amp; Rural Access</h2>
         <table className="w-full text-left text-xs">
           <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">

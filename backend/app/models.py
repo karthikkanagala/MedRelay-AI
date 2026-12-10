@@ -283,7 +283,7 @@ class TransferProposal(Base):
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)
     approved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, default=lambda: dt.datetime.now(dt.timezone.utc))
-    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, default=dt.datetime.utcnow)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, default=lambda: dt.datetime.now(dt.timezone.utc))
 
     items: Mapped[list["TransferItem"]] = relationship("TransferItem", back_populates="proposal", cascade="all, delete-orphan")
 

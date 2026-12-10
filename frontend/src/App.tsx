@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ThemeLangProvider } from "./context/ThemeLanguageContext";
@@ -6,28 +6,33 @@ import { Layout } from "./components/Layout";
 import { LoadingPanel } from "./components/Badges";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
-import { CommandCentrePage } from "./pages/CommandCentrePage";
-import { NetworkPage } from "./pages/NetworkPage";
-import { InventoryPage } from "./pages/InventoryPage";
-import { PredictivePage } from "./pages/PredictivePage";
-import { ExpiryShieldPage } from "./pages/ExpiryShieldPage";
-import { RedistributionPage } from "./pages/RedistributionPage";
-import { EquityPage } from "./pages/EquityPage";
-import { ProcurementPage } from "./pages/ProcurementPage";
-import { CrisisTwinPage } from "./pages/CrisisTwinPage";
-import { CopilotPage } from "./pages/CopilotPage";
-import { TrustStockPage } from "./pages/TrustStockPage";
-import { ApprovalsPage } from "./pages/ApprovalsPage";
-import { AuditPage } from "./pages/AuditPage";
-import { ImpactPage } from "./pages/ImpactPage";
-import { AtlasPage } from "./pages/AtlasPage";
-import { SettingsPage } from "./pages/SettingsPage";
+
+const CommandCentrePage = lazy(() => import("./pages/CommandCentrePage").then((m) => ({ default: m.CommandCentrePage })));
+const NetworkPage = lazy(() => import("./pages/NetworkPage").then((m) => ({ default: m.NetworkPage })));
+const InventoryPage = lazy(() => import("./pages/InventoryPage").then((m) => ({ default: m.InventoryPage })));
+const PredictivePage = lazy(() => import("./pages/PredictivePage").then((m) => ({ default: m.PredictivePage })));
+const ExpiryShieldPage = lazy(() => import("./pages/ExpiryShieldPage").then((m) => ({ default: m.ExpiryShieldPage })));
+const RedistributionPage = lazy(() => import("./pages/RedistributionPage").then((m) => ({ default: m.RedistributionPage })));
+const EquityPage = lazy(() => import("./pages/EquityPage").then((m) => ({ default: m.EquityPage })));
+const ProcurementPage = lazy(() => import("./pages/ProcurementPage").then((m) => ({ default: m.ProcurementPage })));
+const CrisisTwinPage = lazy(() => import("./pages/CrisisTwinPage").then((m) => ({ default: m.CrisisTwinPage })));
+const CopilotPage = lazy(() => import("./pages/CopilotPage").then((m) => ({ default: m.CopilotPage })));
+const TrustStockPage = lazy(() => import("./pages/TrustStockPage").then((m) => ({ default: m.TrustStockPage })));
+const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage })));
+const AuditPage = lazy(() => import("./pages/AuditPage").then((m) => ({ default: m.AuditPage })));
+const ImpactPage = lazy(() => import("./pages/ImpactPage").then((m) => ({ default: m.ImpactPage })));
+const AtlasPage = lazy(() => import("./pages/AtlasPage").then((m) => ({ default: m.AtlasPage })));
+const SettingsPage = lazy(() => import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 
 const ProtectedRoutes: React.FC = () => {
   const { user, loading } = useAuth();
   if (loading) return <LoadingPanel label="Restoring session..." />;
   if (!user) return <Navigate to="/login" replace />;
-  return <Layout />;
+  return (
+    <Suspense fallback={<LoadingPanel label="Loading workspace module..." />}>
+      <Layout />
+    </Suspense>
+  );
 };
 
 export const App: React.FC = () => (

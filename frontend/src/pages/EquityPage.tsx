@@ -62,6 +62,7 @@ export const EquityPage: React.FC = () => {
         subtitle="Side-by-side OR-Tools CP-SAT comparison of Shortage-First, Cost-First, and Equity-First policies under identical safety rules"
         actions={
           <select
+            aria-label="Select medicine for equity policy comparison"
             value={medId}
             onChange={(e) => setMedId(e.target.value)}
             className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
@@ -125,7 +126,7 @@ export const EquityPage: React.FC = () => {
 
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
             <h2 className="text-sm font-bold mb-3">Recipient Fairness &amp; Rural Accessibility Breakdown (Equity-First)</h2>
-            <div className="overflow-x-auto">
+            <div tabIndex={0} role="region" aria-label="Equity fairness comparison table" className="overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500 rounded-lg">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
                   <tr>

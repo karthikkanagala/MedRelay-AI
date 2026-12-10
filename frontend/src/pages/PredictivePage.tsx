@@ -89,6 +89,7 @@ export const PredictivePage: React.FC = () => {
         actions={
           <div className="flex flex-wrap gap-2">
             <select
+              aria-label="Select facility for forecast"
               value={fid}
               onChange={(e) => setFid(e.target.value)}
               className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
@@ -100,6 +101,7 @@ export const PredictivePage: React.FC = () => {
               ))}
             </select>
             <select
+              aria-label="Select medicine for forecast"
               value={mid}
               onChange={(e) => setMid(e.target.value)}
               className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
@@ -127,8 +129,8 @@ export const PredictivePage: React.FC = () => {
             onClick={() => setTab(t.id as any)}
             className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition ${
               tab === t.id
-                ? "bg-teal-600 text-white border-teal-600"
-                : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-teal-500"
+                ? "bg-teal-700 text-white border-teal-700"
+                : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-teal-600"
             }`}
           >
             {t.label}
@@ -370,7 +372,7 @@ export const PredictivePage: React.FC = () => {
               <div className="text-slate-500">Drift Status: {monitorData.drift_status} • Anomalies: {monitorData.recent_demand_anomalies}</div>
             </div>
             {user?.role === "admin" && (
-              <button onClick={handleSafeRetrain} className="px-4 py-2 rounded-lg bg-teal-600 text-white font-semibold">
+              <button onClick={handleSafeRetrain} className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold">
                 Run Safe Retrain &amp; Validate
               </button>
             )}

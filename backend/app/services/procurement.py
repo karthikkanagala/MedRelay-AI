@@ -212,10 +212,10 @@ def generate_procurement_recommendations(
             if inventory_position > rop and deficit_no_transfer == 0:
                 continue
 
-            def _round_moq(qty: int) -> int:
+            def _round_moq(qty: int, min_qty: int = best_sm.minimum_order_qty, cap_units: int = best_sm.daily_capacity_units * 7) -> int:
                 if qty <= 0:
                     return 0
-                return min(best_sm.daily_capacity_units * 7, max(best_sm.minimum_order_qty, qty))
+                return min(cap_units, max(min_qty, qty))
 
             proc_only_qty = _round_moq(deficit_no_transfer)
             combined_proc_qty = _round_moq(deficit_after_transfer)

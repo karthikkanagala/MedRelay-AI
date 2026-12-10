@@ -66,7 +66,7 @@ def build_impact_pdf_bytes(impact_payload: Dict[str, Any]) -> bytes:
     pdf.set_font("Helvetica", "B", 9)
     headers = ["Strategy", "Fulfilment %", "Unmet u", "Stockout d", "Expired u", "Total Cost (INR)"]
     widths = [42, 26, 24, 24, 24, 45]
-    for h, w in zip(headers, widths):
+    for h, w in zip(headers, widths, strict=True):
         pdf.cell(w, 7, h, border=1)
     pdf.ln()
 
@@ -80,7 +80,7 @@ def build_impact_pdf_bytes(impact_payload: Dict[str, Any]) -> bytes:
             str(st.get("expired_medicine_units")),
             str(st.get("total_cost_inr")),
         ]
-        for v, w in zip(vals, widths):
+        for v, w in zip(vals, widths, strict=True):
             pdf.cell(w, 6, _ascii_safe(v), border=1)
         pdf.ln()
 
@@ -90,22 +90,37 @@ def build_impact_pdf_bytes(impact_payload: Dict[str, Any]) -> bytes:
     return bytes(pdf.output())
 
 
+def _csv_safe_cell(val: Any) -> Any:
+    """Neutralize spreadsheet formula-injection prefixes on untrusted string cells."""
+    if val is None or isinstance(val, (int, float, bool)):
+        return val
+    s = str(val)
+    if s and s[0] in ("=", "+", "@", "\t", "\r"):
+        return "'" + s
+    if s.startswith("-"):
+        try:
+            float(s)
+        except ValueError:
+            return "'" + s
+    return s
+
+
 def build_impact_csv_bytes(impact_payload: Dict[str, Any]) -> bytes:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["strategy", "demand_fulfilment_rate_pct", "unmet_medicine_units", "stockout_facility_medicine_days", "expired_medicine_units", "medicine_units_rescued", "procurement_cost_inr", "transportation_cost_inr", "expiry_loss_inr", "total_cost_inr", "donor_safety_violations"])
     for name, st in (impact_payload.get("strategies") or {}).items():
         w.writerow([
-            name,
-            st.get("demand_fulfilment_rate_pct"),
-            st.get("unmet_medicine_units"),
-            st.get("stockout_facility_medicine_days"),
-            st.get("expired_medicine_units"),
-            st.get("medicine_units_rescued"),
-            st.get("procurement_cost_inr"),
-            st.get("transportation_cost_inr"),
-            st.get("expiry_loss_inr"),
-            st.get("total_cost_inr"),
-            st.get("donor_safety_violations"),
+            _csv_safe_cell(name),
+            _csv_safe_cell(st.get("demand_fulfilment_rate_pct")),
+            _csv_safe_cell(st.get("unmet_medicine_units")),
+            _csv_safe_cell(st.get("stockout_facility_medicine_days")),
+            _csv_safe_cell(st.get("expired_medicine_units")),
+            _csv_safe_cell(st.get("medicine_units_rescued")),
+            _csv_safe_cell(st.get("procurement_cost_inr")),
+            _csv_safe_cell(st.get("transportation_cost_inr")),
+            _csv_safe_cell(st.get("expiry_loss_inr")),
+            _csv_safe_cell(st.get("total_cost_inr")),
+            _csv_safe_cell(st.get("donor_safety_violations")),
         ])
     return buf.getvalue().encode("utf-8")

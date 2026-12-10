@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
@@ -58,6 +58,8 @@ export const Layout: React.FC = () => {
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const NAV_GROUPS = [
     {
@@ -99,6 +101,7 @@ export const Layout: React.FC = () => {
   ];
 
   useEffect(() => {
+    if (!notifOpen && notifications.length > 0) return;
     let active = true;
     apiFetch<{ count: number; items: NotificationItem[] }>("/api/notifications")
       .then((res) => {
@@ -108,7 +111,7 @@ export const Layout: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [notifOpen]);
+  }, [notifOpen, notifications.length]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -116,13 +119,24 @@ export const Layout: React.FC = () => {
         e.preventDefault();
         setSearchOpen((v) => !v);
       } else if (e.key === "Escape") {
-        setSearchOpen(false);
+        setSearchOpen((wasOpen) => {
+          if (wasOpen) {
+            requestAnimationFrame(() => searchTriggerRef.current?.focus());
+          }
+          return false;
+        });
         setNotifOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (searchOpen) {
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  }, [searchOpen]);
 
   useEffect(() => {
     if (!searchTerm.trim()) {
@@ -162,7 +176,8 @@ export const Layout: React.FC = () => {
         </Link>
         <button
           onClick={() => setCollapsed((c) => !c)}
-          className="hidden lg:inline-flex p-1 rounded hover:bg-navy-800 text-slate-400 hover:text-white"
+          aria-label={collapsed ? "Expand sidebar navigation" : "Collapse sidebar navigation"}
+          className="hidden lg:inline-flex p-1 rounded hover:bg-navy-800 text-slate-300 hover:text-white focus:outline-none focus:ring-2 focus:ring-teal-400"
           title="Toggle sidebar"
         >
           {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
@@ -185,8 +200,8 @@ export const Layout: React.FC = () => {
                   title={label}
                   onClick={() => setMobileOpen(false)}
                   className={({ isActive }) =>
-                    `flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
-                      isActive ? "bg-teal-600 text-white shadow-sm" : "text-slate-300 hover:bg-navy-800 hover:text-white"
+                    `flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-teal-400 ${
+                      isActive ? "bg-teal-700 text-white shadow-sm" : "text-slate-200 hover:bg-navy-800 hover:text-white"
                     }`
                   }
                 >
@@ -213,6 +228,12 @@ export const Layout: React.FC = () => {
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-teal-700 focus:text-white focus:text-xs focus:font-bold focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       <aside className="hidden lg:block shrink-0 sticky top-0 h-screen">{sidebarContent}</aside>
 
       {mobileOpen && (
@@ -230,8 +251,8 @@ export const Layout: React.FC = () => {
       )}
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30 gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-6 flex items-center justify-between sticky top-0 z-30 gap-1.5 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
               className="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
@@ -239,8 +260,8 @@ export const Layout: React.FC = () => {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 truncate">
-              <Link to="/" className="hover:text-teal-600 font-medium">MedRelay</Link>
+            <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 truncate">
+              <Link to="/" className="hover:text-teal-700 dark:hover:text-teal-300 font-medium">MedRelay</Link>
               <span>/</span>
               <span className="font-semibold text-slate-900 dark:text-white truncate">{currentLabel}</span>
             </div>
@@ -249,15 +270,17 @@ export const Layout: React.FC = () => {
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {/* Global Search / Ctrl+K */}
             <button
+              ref={searchTriggerRef}
               onClick={() => setSearchOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-500 dark:text-slate-300 hover:border-teal-500"
+              className="inline-flex items-center gap-2 p-2 md:px-3 md:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 hover:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500"
             >
-              <Search className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Search...</span>
-              <kbd className="hidden md:inline px-1.5 py-0.5 text-[10px] rounded bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600">
+              <Search className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="sr-only md:not-sr-only">Search</span>
+              <span className="sr-only"> facilities, medicines, or batches</span>
+              <kbd aria-hidden="true" className="hidden md:inline px-1.5 py-0.5 text-[10px] rounded bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600">
                 Ctrl+K
               </kbd>
             </button>
@@ -266,13 +289,15 @@ export const Layout: React.FC = () => {
             <div className="relative">
               <button
                 onClick={() => setNotifOpen((v) => !v)}
-                className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                aria-label="Notifications"
+                aria-expanded={notifOpen}
+                className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500"
               >
-                <Bell className="w-4 h-4" />
+                <Bell className="w-4 h-4" aria-hidden="true" />
+                <span className="sr-only">Notifications</span>
                 {notifications.length > 0 && (
                   <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">
-                    {notifications.length}
+                    <span aria-hidden="true">{notifications.length}</span>
+                    <span className="sr-only"> ({notifications.length} unread)</span>
                   </span>
                 )}
               </button>
@@ -304,7 +329,7 @@ export const Layout: React.FC = () => {
               value={language}
               onChange={(e) => setLanguage(e.target.value as Language)}
               aria-label="Select Language"
-              className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
+              className="max-w-[68px] sm:max-w-none px-1.5 sm:px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
             >
               <option value="en">EN</option>
               <option value="te">తెలుగు (TE)</option>
@@ -323,7 +348,7 @@ export const Layout: React.FC = () => {
             {user && (
               <div className="hidden md:block text-right px-1">
                 <div className="text-xs font-semibold truncate max-w-[160px]">{user.full_name.split("(")[0].trim()}</div>
-                <div className="text-[10px] uppercase font-bold text-teal-600 dark:text-teal-400">
+                <div className="text-[10px] uppercase font-bold text-teal-700 dark:text-teal-300">
                   {user.role} {user.facility_id ? `• ${user.facility_id}` : ""}
                 </div>
               </div>
@@ -331,33 +356,59 @@ export const Layout: React.FC = () => {
 
             <button
               onClick={handleLogout}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label="Sign out"
+              className="inline-flex items-center gap-1 p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Sign out</span>
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto animate-fade-in">
+        <main id="main-content" tabIndex={-1} className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto animate-fade-in focus:outline-none">
           <Outlet />
         </main>
       </div>
 
       {/* Command Palette Modal */}
       {searchOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-start justify-center pt-20 p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl max-w-xl w-full p-4 shadow-2xl">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-start justify-center pt-20 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setSearchOpen(false);
+              searchTriggerRef.current?.focus();
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="command-palette-title"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl max-w-xl w-full p-4 shadow-2xl"
+          >
+            <h2 id="command-palette-title" className="sr-only">Command Palette Search</h2>
             <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-              <Search className="w-4 h-4 text-slate-400" />
+              <Search className="w-4 h-4 text-slate-400" aria-hidden="true" />
               <input
+                ref={searchInputRef}
                 autoFocus
+                aria-label="Search facilities, medicines, or batches"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Search facilities (Godavari, F001), medicines (ORS, M001), or batches..."
                 className="flex-1 bg-transparent text-sm focus:outline-none"
               />
-              <button onClick={() => setSearchOpen(false)} className="text-xs text-slate-400">ESC</button>
+              <button
+                onClick={() => {
+                  setSearchOpen(false);
+                  searchTriggerRef.current?.focus();
+                }}
+                aria-label="ESC Close command palette"
+                className="px-1.5 py-0.5 text-xs text-slate-600 dark:text-slate-300 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                ESC
+              </button>
             </div>
             <div className="mt-3 max-h-72 overflow-y-auto space-y-2 text-xs">
               {!searchTerm && (

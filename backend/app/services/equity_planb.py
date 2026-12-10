@@ -35,6 +35,8 @@ def _solve_policy_cpsat(
     recalled_batches: Set[str] | None = None,
     supplier_delay_days: int = 0,
     unreliable_facilities: Set[str] | None = None,
+    time_limit_seconds: float = 5.0,
+    relative_gap_limit: float = 0.0,
 ) -> Dict[str, Any]:
     """Run OR-Tools CP-SAT for a named policy: shortage_first, cost_first, or equity_first."""
     med = db.get(Medicine, medicine_id)
@@ -108,7 +110,7 @@ def _solve_policy_cpsat(
     donor_surplus: Dict[str, int] = {}
     prot_days = max(settings.donor_protection_days, 14)
 
-    for fid, fac in sorted(facilities.items()):
+    for fid, _fac in sorted(facilities.items()):
         blist = batches_by_fac.get(fid, [])
         usable = sum(b.quantity - b.reserved_quantity for b in blist)
         usable_map[fid] = usable
@@ -122,7 +124,7 @@ def _solve_policy_cpsat(
         po_in_h = sum(po.quantity for po in pos if (po.expected_arrival_date - as_of).days < horizon_days)
         demand_full_h = int(math.ceil(daily_d * horizon_days)) + reserve
         gross_demand[fid] = max(1, demand_before_po)
-        shortfall = max(max(0, demand_before_po - usable), max(0, demand_full_h - usable - po_in_h))
+        shortfall = max(0, demand_before_po - usable, demand_full_h - usable - po_in_h)
 
         surplus, _ = _compute_safe_surplus_for_facility(blist, reserve, daily_d, pos, as_of, protection_days=prot_days)
         if shortfall > 0:
@@ -136,34 +138,35 @@ def _solve_policy_cpsat(
     eligible_batch_map: Dict[str, InventoryBatch] = {}
     pair_batches: Dict[Tuple[str, str], List[InventoryBatch]] = {}
 
-    for src_fid, surplus in donor_surplus.items():
-        for b in batches_by_fac.get(src_fid, []):
-            b_avail = b.quantity - b.reserved_quantity
-            for dst_fid, need in recipient_need.items():
-                if dst_fid == src_fid:
-                    continue
-                route = routes.get((src_fid, dst_fid))
-                if not route or route.route_id in excl_routes or not route.available or not route.authorized:
-                    continue
-                if med.cold_chain_required and not route.cold_chain_capable:
-                    continue
-                transit_days = max(1, math.ceil(route.travel_hours / 24.0))
-                if (b.expiry_date - as_of).days - transit_days < med.demo_min_shelf_life_days:
-                    continue
-                dst_daily = forecasts[dst_fid].mean_daily_demand if dst_fid in forecasts else 1.0
-                earlier = sum(
-                    db_b.quantity - db_b.reserved_quantity
-                    for db_b in batches_by_fac.get(dst_fid, [])
-                    if db_b.expiry_date <= b.expiry_date
-                )
-                days_left = max(0, (b.expiry_date - as_of).days - transit_days)
-                max_abs = max(0, int(math.floor(dst_daily * days_left)) - earlier)
-                ub = min(b_avail, surplus, need, route.capacity_units, max_abs)
-                if ub <= 0:
-                    continue
-                eligible_batch_map[b.batch_id] = b
-                x[(b.batch_id, dst_fid)] = model.NewIntVar(0, ub, f"x_{b.batch_id}_{dst_fid}")
-                pair_batches.setdefault((src_fid, dst_fid), []).append(b)
+    if recipient_need and donor_surplus:
+        for src_fid, surplus in donor_surplus.items():
+            for b in batches_by_fac.get(src_fid, []):
+                b_avail = b.quantity - b.reserved_quantity
+                for dst_fid, need in recipient_need.items():
+                    if dst_fid == src_fid:
+                        continue
+                    route = routes.get((src_fid, dst_fid))
+                    if not route or route.route_id in excl_routes or not route.available or not route.authorized:
+                        continue
+                    if med.cold_chain_required and not route.cold_chain_capable:
+                        continue
+                    transit_days = max(1, math.ceil(route.travel_hours / 24.0))
+                    if (b.expiry_date - as_of).days - transit_days < med.demo_min_shelf_life_days:
+                        continue
+                    dst_daily = forecasts[dst_fid].mean_daily_demand if dst_fid in forecasts else 1.0
+                    earlier = sum(
+                        db_b.quantity - db_b.reserved_quantity
+                        for db_b in batches_by_fac.get(dst_fid, [])
+                        if db_b.expiry_date <= b.expiry_date
+                    )
+                    days_left = max(0, (b.expiry_date - as_of).days - transit_days)
+                    max_abs = max(0, int(math.floor(dst_daily * days_left)) - earlier)
+                    ub = min(b_avail, surplus, need, route.capacity_units, max_abs)
+                    if ub <= 0:
+                        continue
+                    eligible_batch_map[b.batch_id] = b
+                    x[(b.batch_id, dst_fid)] = model.NewIntVar(0, ub, f"x_{b.batch_id}_{dst_fid}")
+                    pair_batches.setdefault((src_fid, dst_fid), []).append(b)
 
     if not x or not recipient_need:
         return {
@@ -201,7 +204,7 @@ def _solve_policy_cpsat(
     obj_terms = []
     if policy == "cost_first":
         # Prioritize minimizing transport cost per unit while fulfilling at least 60% of feasible need (or maximizing net value)
-        for (bid, dst_fid), var in x.items():
+        for (bid, _dst_fid), var in x.items():
             b = eligible_batch_map[bid]
             bonus = 200 if (b.expiry_date - as_of).days <= 30 else 0
             obj_terms.append((120 + bonus) * var)
@@ -211,7 +214,7 @@ def _solve_policy_cpsat(
     elif policy == "equity_first":
         # Maximize minimum fulfillment percentage across all needy facilities + rural access weight
         min_fulfill_pct = model.NewIntVar(0, 1000, "min_fulfill_pct")
-        for dst_fid, need in recipient_need.items():
+        for dst_fid in recipient_need:
             vd = [var for (_, d_fid), var in x.items() if d_fid == dst_fid]
             alloc_expr = sum(vd) if vd else 0
             # (usable + alloc) * 1000 / gross_demand >= min_fulfill_pct
@@ -226,7 +229,7 @@ def _solve_policy_cpsat(
             obj_terms.append(-int(round(routes[(src_fid, dst_fid)].fixed_trip_cost_inr)) * yv)
     else:
         # shortage_first (default)
-        for (bid, dst_fid), var in x.items():
+        for (bid, _dst_fid), var in x.items():
             b = eligible_batch_map[bid]
             alert = alerts.get(dst_fid)
             w = 1000 * med.demo_criticality + (500 if alert and alert.severity == "CRITICAL" else 200)
@@ -238,7 +241,9 @@ def _solve_policy_cpsat(
 
     model.Maximize(sum(obj_terms))
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = 5.0
+    solver.parameters.max_time_in_seconds = time_limit_seconds
+    if relative_gap_limit > 0.0:
+        solver.parameters.relative_gap_limit = relative_gap_limit
     solver.parameters.num_search_workers = 1
     solver.parameters.random_seed = 20261208
     status_code = solver.Solve(model)
@@ -370,7 +375,14 @@ def generate_proactive_repositioning(db: Session, *, horizon_days: int = 10) -> 
     for a in sorted(alerts, key=lambda x: (x.days_remaining, x.facility_id, x.medicine_id))[:15]:
         med = medicines[a.medicine_id]
         if a.medicine_id not in opt_by_med:
-            opt_by_med[a.medicine_id] = _solve_policy_cpsat(db, a.medicine_id, "equity_first", as_of=as_of)
+            opt_by_med[a.medicine_id] = _solve_policy_cpsat(
+                db,
+                a.medicine_id,
+                "equity_first",
+                as_of=as_of,
+                time_limit_seconds=0.6,
+                relative_gap_limit=0.02,
+            )
         opt = opt_by_med[a.medicine_id]
         plan = [t for t in opt["transfers"] if t["to_facility_id"] == a.facility_id]
         donor_status = "TRANSFER_RECOMMENDED" if plan else "NO_ELIGIBLE_DONOR"

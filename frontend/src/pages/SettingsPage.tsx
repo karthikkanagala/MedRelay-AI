@@ -80,7 +80,7 @@ export const SettingsPage: React.FC = () => {
           <button
             onClick={runPipeline}
             disabled={busy}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
           >
             <Play className="w-3.5 h-3.5" />
             <span>Run Full Pipeline (M001)</span>
@@ -112,7 +112,7 @@ export const SettingsPage: React.FC = () => {
                 <span className="font-bold text-teal-700 dark:text-teal-400 mr-2">Step {s.step}.</span>
                 <span className="font-medium">{s.title}</span>
               </div>
-              <span className="text-teal-600 font-semibold shrink-0">Open &rarr;</span>
+              <span className="text-teal-700 dark:text-teal-300 font-semibold shrink-0">Open &rarr;</span>
             </Link>
           ))}
         </div>

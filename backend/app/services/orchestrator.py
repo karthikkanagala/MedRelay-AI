@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import datetime as dt
 from typing import Any, Dict, List
 
 from sqlalchemy import func, select
@@ -14,7 +13,6 @@ from backend.app.services.equity_planb import compare_equity_policies
 from backend.app.services.expiry import compute_advanced_expiry_intelligence
 from backend.app.services.forecasting import (
     generate_forecasts_and_stockout_alerts,
-    get_shortage_risk_heatmap,
 )
 from backend.app.services.inventory_quality import (
     compute_trust_stock_scores,

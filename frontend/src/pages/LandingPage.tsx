@@ -41,7 +41,7 @@ export const LandingPage: React.FC = () => {
             </Link>
             <Link
               to="/login"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-xs font-bold text-white transition"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 text-xs font-bold text-white transition"
             >
               <span>Launch Demo</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -66,7 +66,7 @@ export const LandingPage: React.FC = () => {
             <div className="flex flex-wrap gap-3">
               <Link
                 to="/login"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm transition"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm transition"
               >
                 <span>Launch M001 ORS Interactive Demo</span>
                 <ArrowRight className="w-4 h-4" />

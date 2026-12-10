@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 from typing import Any, Dict, List
 
 import networkx as nx
@@ -12,7 +11,6 @@ from backend.app.config import settings
 from backend.app.models import (
     Facility,
     InventoryBatch,
-    Medicine,
     StockoutAlert,
     TransferProposal,
     TransportRoute,

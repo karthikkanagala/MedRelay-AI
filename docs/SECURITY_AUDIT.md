@@ -41,17 +41,21 @@ An automated/independent security scan flagged hardcoded application demo passwo
    - Available only when `MEDRELAY_DEMO_MODE_ENABLED=true`, rate-limited (`15 req/min` per IP).
    - Issues a short-lived (`60m`) `demo_reviewer` JWT with isolated `demo_session_id` managed by `DemoSandboxStore` (`backend/app/services/demo_sandbox.py`, bounded to max `50` sessions / `3600s` TTL).
    - Preserves all 5 mandatory hackathon capabilities (including Redistribution proposals, Approvals & Safety lifecycle with real `verify_transfer_safety()`, CrisisTwin, ExpiryShield, Procurement, and Supply Copilot) without mutating shared SQLite inventory or exposing admin/maintenance privileges (`403` on `/api/admin/reset`, `/api/models/safe-retrain`, `/api/inventory/upload/confirm`, `/api/inventory/batches/*/recall`).
-3. **Docker & Cloud Run Build Security**:
+3. **HTTP Response & CSV Export Hardening**:
+   - FastAPI security headers middleware sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, `Content-Security-Policy` (`frame-ancestors 'none'`, `object-src 'none'`), and `Cache-Control: no-store` on `/api/auth/*`.
+   - `inventory_quality.py` caps Pillow image decoding (`Image.MAX_IMAGE_PIXELS = 12_000_000`) and tabular imports (`10,000` rows per upload); `reports.py` neutralizes spreadsheet formula-injection prefixes on untrusted CSV string cells while preserving negative numeric metrics.
+4. **Docker & Cloud Run Build Security**:
    - `Dockerfile` runs `scripts/generate_dataset.py` and `scripts/bootstrap.py` under `MEDRELAY_ENV=development` (no production JWT secret baked into build layers), then switches to `MEDRELAY_ENV=production`, `USER appuser` (non-root), `PORT=8080`, `--workers 1`, `--no-access-log`.
-4. **Ignore Rules, Private `.env` Protection & Future Prevention**:
+5. **Ignore Rules, Private `.env` Protection & Future Prevention**:
    - Updated `.gitignore`, `.dockerignore`, and added `.gcloudignore` to block `.env*` (preserving `.env.example`), GCP service account JSONs, private keys, scanner outputs, SQLite DBs, and trained models without blanket-ignoring `*.json`.
    - Local Gemini free-tier testing uses gitignored `.env` (never tracked, never printed, and skipped from secret-scanner content dumps only after confirming `git ls-files` is empty and `git check-ignore` matches); `gemini_guard.py` scrubs key-like substrings from errors and enforces a `25`-request app budget.
-   - Added `.github/workflows/security-scan.yml`, `.gitleaks.toml`, and `scripts/check_secrets.py` for automated redacted scanning on every push/PR (`0` working-tree findings).
+   - Added `.github/workflows/security-scan.yml`, `.github/workflows/ci.yml`, `.gitleaks.toml`, and `scripts/check_secrets.py` for automated redacted scanning and CI regression verification on every push/PR (`0` working-tree findings).
 
 ---
 
 ## 4. Residual Risks & Disclosures
 
 1. **Historical Commits & Original Incident Status**: Legacy demo passwords and the old dev placeholder JWT secret still exist inside public Git history (`8618238`, `a5e5c59`) until a separate history-rewrite (`git-filter-repo`) is explicitly approved and executed (see [SECRET_REMEDIATION.md](SECRET_REMEDIATION.md)). Because the original 6 external scanner incident records were summarized by email without raw incident IDs, and owner confirmation of external revocation for any previously exposed Gemini key outside git history remains pending, resolution is strictly verified for all tracked/staged/working files (supporting both legacy `AIza...` and modern `AQ....` patterns; `0` findings) while historical commits remain flagged until scrubbed.
-2. **Ephemeral Shared Demo State & Process-Local Budgets**: Non-sandboxed operator sessions (`admin`/`pharmacist`) share the container's temporary SQLite file (`tmpfs` on Cloud Run); Gemini runtime request counters in `gemini_guard.py` are process-local and reset on container/process restart.
-3. **Docker Build Pending Local Verification**: Docker is not installed on the Windows workstation, so the Linux AMD64 `Dockerfile` build (with `tesseract-ocr`, `google-genai`, and `pillow`) remains pending verification on Cloud Build / Docker host.
+2. **Frontend `npm audit` Advisories**: `npm audit --omit=dev` flags `2` `react-router` advisories (`1 moderate`, `1 high` in `6.x`, requiring a breaking `@7` upgrade; SSR-hydration and redirect vectors are not invoked in this client-only SPA) and `esbuild` (dev-only server advisory in `vite@5`).
+3. **Ephemeral Shared Demo State & Process-Local Budgets**: Non-sandboxed operator sessions (`admin`/`pharmacist`) share the container's temporary SQLite file (`tmpfs` on Cloud Run); Gemini runtime request counters in `gemini_guard.py` are process-local and reset on container/process restart.
+4. **Docker Build Pending Local Verification**: Docker is not installed on the Windows workstation, so the Linux AMD64 `Dockerfile` build (with `tesseract-ocr`, `google-genai`, and `pillow`) remains pending verification on Cloud Build / Docker host.

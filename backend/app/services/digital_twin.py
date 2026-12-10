@@ -20,11 +20,10 @@ from backend.app.models import (
     PurchaseOrder,
     ScenarioPreset,
     SimulationRun,
-    Supplier,
     SupplierMedicine,
 )
 from backend.app.services.auth import record_audit
-from backend.app.services.procurement import generate_procurement_recommendations, predict_supplier_lead_times
+from backend.app.services.procurement import generate_procurement_recommendations
 from backend.app.services.redistribution import optimize_redistribution_for_medicine
 
 
@@ -80,8 +79,8 @@ def _simulate_strategy_network(
             pools[(b.facility_id, b.medicine_id)].append([b.expiry_date, avail, b.batch_id])
             batch_lookup[b.batch_id] = {"facility_id": b.facility_id, "medicine_id": b.medicine_id, "expiry_date": b.expiry_date}
 
-    for k in pools:
-        pools[k].sort(key=lambda x: x[0])
+    for pool in pools.values():
+        pool.sort(key=lambda x: x[0])
 
     # Apply strategy actions in virtual copy
     transport_cost = 0.0
@@ -97,7 +96,6 @@ def _simulate_strategy_network(
             dst = tr["to_facility_id"]
             mid = tr["medicine_id"]
             transit_days = max(1, math.ceil(tr.get("travel_hours", 2.0) / 24.0))
-            arrival_date = as_of + dt.timedelta(days=transit_days)
             transport_cost += float(tr.get("transfer_cost_inr", 0.0))
 
             for it in tr.get("items", []):
@@ -316,8 +314,10 @@ def run_digital_twin_simulation(
     meds_scope = [medicine_id] if medicine_id else sorted(medicines.keys())
     closed_set = {closed_route_id} if closed_route_id else set()
     all_transfers: List[Dict[str, Any]] = []
+    opt_by_med: Dict[str, Dict[str, Any]] = {}
     for mid in meds_scope:
         opt = optimize_redistribution_for_medicine(db, mid, as_of=as_of, persist_proposals=False)
+        opt_by_med[mid] = opt
         for tr in opt.get("transfers", []):
             if tr["route_id"] in closed_set:
                 continue
@@ -335,22 +335,23 @@ def run_digital_twin_simulation(
         for tr in eq_opt.get("transfers", []):
             equity_transfers.append({**tr, "medicine_id": mid, "travel_hours": 2.0})
         # Simple nearest eligible donor greedy baseline respecting same safety limits
-        opt_base = optimize_redistribution_for_medicine(db, mid, as_of=as_of, persist_proposals=False)
+        opt_base = opt_by_med[mid]
         profiles = opt_base.get("facility_profiles", {})
         donor_rem = {fid: p["safe_surplus"] for fid, p in profiles.items() if p["safe_surplus"] > 0}
         need_rem = {fid: p["shortfall"] for fid, p in profiles.items() if p["shortfall"] > 0}
         med_obj = medicines[mid]
-        for dst, need in sorted(need_rem.items()):
+        for dst, initial_need in sorted(need_rem.items()):
+            rem_need = initial_need
             cand_donors = []
-            for src, surp in donor_rem.items():
+            for src in donor_rem:
                 r = routes_by_pair.get((src, dst))
                 if r and r.route_id not in closed_set and r.available and r.authorized and (not med_obj.cold_chain_required or r.cold_chain_capable):
                     cand_donors.append((r.distance_km, src, r))
             cand_donors.sort()
             for _, src, r in cand_donors:
-                if need <= 0:
+                if rem_need <= 0:
                     break
-                take = min(need, donor_rem[src], r.capacity_units)
+                take = min(rem_need, donor_rem[src], r.capacity_units)
                 if take <= 0:
                     continue
                 src_batches = sorted(
@@ -370,7 +371,7 @@ def run_digital_twin_simulation(
                 got = sum(i["quantity"] for i in items_n)
                 if got > 0:
                     donor_rem[src] -= got
-                    need -= got
+                    rem_need -= got
                     nearest_transfers.append(
                         {
                             "from_facility_id": src,

@@ -119,7 +119,7 @@ export const CommandCentrePage: React.FC = () => {
         actions={
           <Link
             to="/redistribution"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold transition"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition"
           >
             <span>Open M001 ORS Demo</span>
             <ArrowRight className="w-4 h-4" />
@@ -196,7 +196,7 @@ export const CommandCentrePage: React.FC = () => {
               Full Forecast Explorer &rarr;
             </Link>
           </div>
-          <div className="overflow-x-auto">
+          <div tabIndex={0} role="region" aria-label="Predictive warning notifications table" className="overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500 rounded-lg">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider">

@@ -8,20 +8,31 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [demoEnabled, setDemoEnabled] = useState<boolean>(true);
+  const [demoEnabled, setDemoEnabled] = useState<boolean>(() => {
+    const cached = sessionStorage.getItem("medrelay_demo_enabled");
+    return cached === null ? true : cached === "true";
+  });
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    if (sessionStorage.getItem("medrelay_demo_enabled") !== null) {
+      return;
+    }
+    let active = true;
     const base = import.meta.env.VITE_API_BASE_URL || "";
     fetch(`${base}/api/health`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data && typeof data.demo_mode_enabled === "boolean") {
+        if (active && data && typeof data.demo_mode_enabled === "boolean") {
+          sessionStorage.setItem("medrelay_demo_enabled", String(data.demo_mode_enabled));
           setDemoEnabled(data.demo_mode_enabled);
         }
       })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -91,7 +102,7 @@ export const LoginPage: React.FC = () => {
           </p>
 
           {error && (
-            <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700">{error}</div>
+            <div role="alert" className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700">{error}</div>
           )}
 
           {demoEnabled && (
@@ -107,7 +118,7 @@ export const LoginPage: React.FC = () => {
                 type="button"
                 onClick={handleDemoEntry}
                 disabled={submitting}
-                className="w-full py-2.5 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-60"
+                className="w-full py-2.5 px-4 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2"
               >
                 <span>{submitting ? "Launching Demo..." : "Launch Interactive Demo"}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -121,9 +132,11 @@ export const LoginPage: React.FC = () => {
             </p>
             <form onSubmit={handleSubmit} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Username</label>
+                <label htmlFor="login-username" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Username</label>
                 <input
+                  id="login-username"
                   type="text"
+                  autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="Enter operator username"
@@ -132,9 +145,11 @@ export const LoginPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Password</label>
+                <label htmlFor="login-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Password</label>
                 <input
+                  id="login-password"
                   type="password"
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter configured password"

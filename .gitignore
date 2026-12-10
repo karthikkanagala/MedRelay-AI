@@ -72,4 +72,8 @@ logs/
 .DS_Store
 Thumbs.db
 
+.coverage
+coverage.xml
+htmlcov/
+
 *.tsbuildinfo

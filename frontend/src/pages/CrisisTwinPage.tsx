@@ -80,8 +80,9 @@ export const CrisisTwinPage: React.FC = () => {
           <h2 className="text-sm font-bold mb-4">Emergency Scenario Controls</h2>
           <div className="space-y-3 text-xs flex-1 flex flex-col">
             <div>
-              <label className="block font-semibold text-slate-500 mb-1">Preset Scenario</label>
+              <label htmlFor="ct-scenario" className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Preset Scenario</label>
               <select
+                id="ct-scenario"
                 value={scenarioId}
                 onChange={(e) => {
                   const sid = e.target.value;
@@ -103,8 +104,8 @@ export const CrisisTwinPage: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className="block font-semibold text-slate-500 mb-1">Medicine Scope</label>
-              <select value={medId} onChange={(e) => setMedId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold">
+              <label htmlFor="ct-medicine" className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Medicine Scope</label>
+              <select id="ct-medicine" value={medId} onChange={(e) => setMedId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold">
                 <option value="">All 30 Medicines</option>
                 {medicines.map((m) => (
                   <option key={m.medicine_id} value={m.medicine_id}>{m.medicine_id} — {m.generic_name}</option>
@@ -113,28 +114,28 @@ export const CrisisTwinPage: React.FC = () => {
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block font-semibold text-slate-500 mb-1">Delay (Days)</label>
-                <input type="number" min={0} max={30} value={delayDays} onChange={(e) => setDelayDays(Number(e.target.value))} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
+                <label htmlFor="ct-delay" className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Delay (Days)</label>
+                <input id="ct-delay" type="number" min={0} max={30} value={delayDays} onChange={(e) => setDelayDays(Number(e.target.value))} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
               </div>
               <div>
-                <label className="block font-semibold text-slate-500 mb-1">Demand Surge (%)</label>
-                <input type="number" min={0} max={200} value={demandSurge} onChange={(e) => setDemandSurge(Number(e.target.value))} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
+                <label htmlFor="ct-surge" className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Demand Surge (%)</label>
+                <input id="ct-surge" type="number" min={0} max={200} value={demandSurge} onChange={(e) => setDemandSurge(Number(e.target.value))} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
               </div>
             </div>
             <div>
-              <label className="block font-semibold text-slate-500 mb-1">Closed Route ID (Flood / Cyclone)</label>
-              <input value={closedRoute} placeholder="e.g. R-F003-F001" onChange={(e) => setClosedRoute(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
+              <label htmlFor="ct-closed-route" className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Closed Route ID (Flood / Cyclone)</label>
+              <input id="ct-closed-route" value={closedRoute} placeholder="e.g. R-F003-F001" onChange={(e) => setClosedRoute(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
             </div>
             <div>
-              <label className="block font-semibold text-slate-500 mb-1">Recalled Batch ID</label>
-              <input value={recalledBatch} placeholder="e.g. B-F003-M001-1" onChange={(e) => setRecalledBatch(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
+              <label htmlFor="ct-recalled-batch" className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Recalled Batch ID</label>
+              <input id="ct-recalled-batch" value={recalledBatch} placeholder="e.g. B-F003-M001-1" onChange={(e) => setRecalledBatch(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
             </div>
             <div>
-              <label className="block font-semibold text-slate-500 mb-1">Simulation Horizon (Days)</label>
-              <input type="number" min={7} max={90} value={horizon} onChange={(e) => setHorizon(Number(e.target.value))} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
+              <label htmlFor="ct-horizon" className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Simulation Horizon (Days)</label>
+              <input id="ct-horizon" type="number" min={7} max={90} value={horizon} onChange={(e) => setHorizon(Number(e.target.value))} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
             </div>
             <div className="pt-1 mt-auto">
-              <button onClick={runSim} disabled={loading} className="w-full py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold inline-flex items-center justify-center gap-2">
+              <button onClick={runSim} disabled={loading} className="w-full py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold inline-flex items-center justify-center gap-2">
                 <Play className="w-4 h-4" />
                 <span>{loading ? "Simulating..." : "Run Isolated Stress Test"}</span>
               </button>
@@ -170,7 +171,7 @@ export const CrisisTwinPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 overflow-x-auto">
+              <div tabIndex={0} role="region" aria-label="CrisisTwin strategy comparison table" className="flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500">
                 <h2 className="text-sm font-bold mb-3 flex items-center gap-2">
                   <FlaskConical className="w-4 h-4 text-teal-600" />
                   6-Strategy Baseline &amp; Intervention Matrix

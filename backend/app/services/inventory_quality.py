@@ -30,6 +30,7 @@ from backend.app.models import (
     User,
 )
 from backend.app.services.auth import record_audit
+from backend.app.services.cache_utils import bump_cache_epoch
 from backend.app.services.forecasting import refresh_inventory_alerts
 from backend.app.services.gemini_guard import (
     GeminiGuardError,
@@ -42,17 +43,28 @@ from backend.app.services.gemini_guard import (
 _STAGED_IMPORTS: Dict[str, Dict[str, Any]] = {}
 
 VALID_QUALITY = {"usable", "quarantined", "recalled", "damaged"}
+MAX_UPLOAD_ROWS = 10000
+Image.MAX_IMAGE_PIXELS = 12_000_000
 
 
 def _parse_upload_rows(filename: str, content: bytes) -> List[Dict[str, Any]]:
     lower = filename.lower()
     if lower.endswith(".csv"):
         text = content.decode("utf-8-sig")
-        return [dict(r) for r in csv.DictReader(io.StringIO(text))]
-    if lower.endswith(".xlsx") or lower.endswith(".xlsm"):
+        rows_out: List[Dict[str, Any]] = []
+        for idx, r in enumerate(csv.DictReader(io.StringIO(text))):
+            if idx >= MAX_UPLOAD_ROWS:
+                raise HTTPException(status_code=400, detail=f"CSV exceeds {MAX_UPLOAD_ROWS}-row limit per upload")
+            rows_out.append(dict(r))
+        return rows_out
+    if lower.endswith((".xlsx", ".xlsm")):
         wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
         ws = wb.active
-        rows = list(ws.iter_rows(values_only=True))
+        rows = []
+        for idx, row in enumerate(ws.iter_rows(values_only=True)):
+            if idx > MAX_UPLOAD_ROWS:
+                raise HTTPException(status_code=400, detail=f"Spreadsheet exceeds {MAX_UPLOAD_ROWS}-row limit per upload")
+            rows.append(row)
         if not rows:
             return []
         headers = [str(h).strip() if h is not None else "" for h in rows[0]]
@@ -131,7 +143,7 @@ def _validate_structured_rows(
                 parsed_qty = int(float(qty_raw))
                 if parsed_qty <= 0:
                     row_errs.append(f"Quantity must be > 0 (got {parsed_qty})")
-            except Exception:
+            except (ValueError, TypeError):
                 row_errs.append(f"Invalid integer quantity '{qty_raw}'")
                 needs_review = True
 
@@ -142,7 +154,7 @@ def _validate_structured_rows(
         else:
             try:
                 exp_date = dt.date.fromisoformat(exp_raw[:10])
-            except Exception:
+            except ValueError:
                 row_errs.append(f"Invalid ISO expiry_date '{exp_raw}'")
                 needs_review = True
 
@@ -185,7 +197,8 @@ def _validate_structured_rows(
             )
         else:
             med = medicines[mid]
-            assert exp_date is not None and parsed_qty is not None
+            if exp_date is None or parsed_qty is None:
+                raise ValueError(f"Validated row {idx} missing expiry_date or quantity")
             restriction_reasons: List[str] = []
             if expired_on_arrival:
                 restriction_reasons.append(f"Expired on arrival ({exp_date.isoformat()} <= {as_of.isoformat()})")
@@ -321,6 +334,7 @@ def confirm_inventory_upload(db: Session, *, preview_id: str, confirm: bool, use
     )
     refresh_inventory_alerts(db, {(r["facility_id"], r["medicine_id"]) for r in staged["valid_rows"]})
     db.commit()
+    bump_cache_epoch()
     _STAGED_IMPORTS.pop(preview_id, None)
     return {"preview_id": preview_id, "inserted_batches": inserted, "status": "committed"}
 
@@ -594,6 +608,7 @@ def _run_tesseract_ocr(rgb_img: Image.Image, diagnostics: Dict[str, Any]) -> Tup
             try:
                 proc = subprocess.run(
                     [tess, str(tmp_path), "stdout", "--psm", "6", "-c", "load_system_dawg=0", "-c", "load_freq_dawg=0"],
+                    check=False,
                     capture_output=True,
                     encoding="utf-8",
                     errors="replace",
@@ -697,7 +712,7 @@ def extract_document_preview(
         raise HTTPException(status_code=400, detail="Unsupported ocr_mode. Allowed: auto, tesseract, gemini, manual.")
 
     lower = filename.lower()
-    if lower.endswith(".csv") or lower.endswith(".xlsx") or lower.endswith(".xlsm"):
+    if lower.endswith((".csv", ".xlsx", ".xlsm")):
         return preview_inventory_upload(db, filename=filename, content=content)
 
     raw_rows: List[Dict[str, Any]] = []
@@ -997,6 +1012,7 @@ def sync_offline_records(db: Session, *, records: List[Dict[str, Any]], user: Us
     )
     refresh_inventory_alerts(db, affected)
     db.commit()
+    bump_cache_epoch()
     return {
         "synced_count": len(synced),
         "conflict_count": len(conflicts),

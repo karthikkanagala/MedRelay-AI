@@ -30,14 +30,16 @@ export const ProcurementPage: React.FC = () => {
         subtitle="Reliability scoring, delay prediction, budget-aware allocation, multi-facility pooling & single-supplier dependency risks (advisory only)"
         actions={
           <div className="flex flex-wrap gap-2 items-center">
-            <label className="text-xs font-semibold text-slate-500">Budget (₹):</label>
+            <label htmlFor="procurement-budget-input" className="text-xs font-semibold text-slate-600 dark:text-slate-300">Budget (₹):</label>
             <input
+              id="procurement-budget-input"
               type="number"
               value={budget}
               onChange={(e) => setBudget(Number(e.target.value))}
               className="w-28 px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
             />
             <select
+              aria-label="Filter procurement recommendations by medicine"
               value={medFilter}
               onChange={(e) => setMedFilter(e.target.value)}
               className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"

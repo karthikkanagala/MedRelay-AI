@@ -3,7 +3,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
-import uuid
 from typing import Any, Dict, List, Tuple
 
 from ortools.sat.python import cp_model
@@ -205,7 +204,7 @@ def optimize_redistribution_for_medicine(
         # Also include shortfall over full 14d accounting for PO
         po_in_horizon = sum(po.quantity for po in pos if (po.expected_arrival_date - sim_date).days < horizon_days)
         demand_full_h = int(math.ceil(daily_d * horizon_days)) + reserve
-        shortfall = max(max(0, demand_before_po - usable), max(0, demand_full_h - usable - po_in_horizon))
+        shortfall = max(0, demand_before_po - usable, demand_full_h - usable - po_in_horizon)
 
         surplus, surp_info = _compute_safe_surplus_for_facility(
             blist, reserve, daily_d, pos, sim_date, protection_days=prot_days

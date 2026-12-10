@@ -85,6 +85,7 @@ export const NetworkPage: React.FC = () => {
         subtitle="Multi-level Andhra Pradesh topology (Warehouses -> Hospitals -> CHCs -> PHCs), animated active transfers & facility comparisons"
         actions={
           <select
+            aria-label="Filter network by medicine"
             value={selectedMed}
             onChange={(e) => setSelectedMed(e.target.value)}
             className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
@@ -122,7 +123,7 @@ export const NetworkPage: React.FC = () => {
               <div className="text-xs text-slate-500 space-y-1">
                 <div>Facilities: <b className="text-slate-900 dark:text-white">{network.node_count}</b></div>
                 <div>Routes: <b className="text-slate-900 dark:text-white">{network.total_routes_in_db}</b></div>
-                <div>Weakly Connected: <b className="text-emerald-600">{network.graph_connected ? "Yes" : "No"}</b></div>
+                <div>Weakly Connected: <b className="text-emerald-700 dark:text-emerald-400">{network.graph_connected ? "Yes" : "No"}</b></div>
               </div>
               {selectedNode && (
                 <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs">
@@ -161,10 +162,10 @@ export const NetworkPage: React.FC = () => {
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3 text-xs">
                 <h2 className="text-sm font-bold">Side-by-Side Facility Comparison (F089)</h2>
                 <div className="grid grid-cols-2 gap-2">
-                  <select value={compareA} onChange={(e) => setCompareA(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
+                  <select aria-label="Compare facility A" value={compareA} onChange={(e) => setCompareA(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
                     {healthData.facilities.map((f: any) => <option key={f.facility_id} value={f.facility_id}>{f.facility_id} — {f.name}</option>)}
                   </select>
-                  <select value={compareB} onChange={(e) => setCompareB(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
+                  <select aria-label="Compare facility B" value={compareB} onChange={(e) => setCompareB(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
                     {healthData.facilities.map((f: any) => <option key={f.facility_id} value={f.facility_id}>{f.facility_id} — {f.name}</option>)}
                   </select>
                 </div>
@@ -177,7 +178,7 @@ export const NetworkPage: React.FC = () => {
                       <tr><td className="py-1.5">Supply Health Score</td><td className="font-bold">{facA.supply_health_score}/100</td><td className="font-bold">{facB.supply_health_score}/100</td></tr>
                       <tr><td className="py-1.5">Usable Stock</td><td className="font-mono">{facA.usable_stock} u</td><td className="font-mono">{facB.usable_stock} u</td></tr>
                       <tr><td className="py-1.5">Critical Alerts</td><td className="font-mono text-red-600">{facA.critical_alerts}</td><td className="font-mono text-red-600">{facB.critical_alerts}</td></tr>
-                      <tr><td className="py-1.5">Expiring 14d</td><td className="font-mono text-amber-600">{facA.expiring_14d_units} u</td><td className="font-mono text-amber-600">{facB.expiring_14d_units} u</td></tr>
+                      <tr><td className="py-1.5">Expiring 14d</td><td className="font-mono text-amber-700 dark:text-amber-400">{facA.expiring_14d_units} u</td><td className="font-mono text-amber-700 dark:text-amber-400">{facB.expiring_14d_units} u</td></tr>
                       <tr><td className="py-1.5">Access Difficulty</td><td className="font-mono">{facA.access_difficulty_score}/100</td><td className="font-mono">{facB.access_difficulty_score}/100</td></tr>
                     </tbody>
                   </table>

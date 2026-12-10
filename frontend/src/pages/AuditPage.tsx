@@ -41,6 +41,7 @@ export const AuditPage: React.FC = () => {
         subtitle="Immutable governance trail of dataset imports, optimizations, approvals, reservations, recalls, and simulations"
         actions={
           <input
+            aria-label="Filter audit logs by actor, action, or entity ID"
             type="text"
             placeholder="Filter by actor, action, or ID..."
             value={search}
@@ -55,7 +56,7 @@ export const AuditPage: React.FC = () => {
 
       {!loading && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
+          <div tabIndex={0} role="region" aria-label="Audit history table" className="overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 uppercase">
                 <tr>

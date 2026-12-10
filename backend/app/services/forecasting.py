@@ -15,7 +15,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.metrics import mean_absolute_error
-from sqlalchemy import case, cast, delete, func, Integer, select, tuple_
+from sqlalchemy import Integer, case, cast, delete, func, select, tuple_
 from sqlalchemy.orm import Session
 from xgboost import XGBRegressor
 
@@ -32,6 +32,7 @@ from backend.app.models import (
     Supplier,
     SupplierDeliveryHistory,
 )
+from backend.app.services.cache_utils import bump_cache_epoch
 
 HORIZONS = [7, 14, 30, 90]
 TRAIN_DAYS = 255
@@ -287,6 +288,7 @@ def clear_forecast_caches() -> None:
         _model_cache.clear()
     with _analytics_cache_lock:
         _analytics_cache.clear()
+    bump_cache_epoch()
 
 
 def _db_cache_key(db: Session) -> str:
@@ -348,10 +350,10 @@ def _predict_daily_series(
         valid = [v for v in buf if not math.isnan(v)]
         fallback = float(np.mean(valid[-7:])) if valid else 1.0
 
-        def _lag(k: int) -> float:
-            if len(buf) >= k and not math.isnan(buf[-k]):
-                return float(buf[-k])
-            return fallback
+        def _lag(k: int, *, _buf: List[float] = buf, _fallback: float = fallback) -> float:
+            if len(_buf) >= k and not math.isnan(_buf[-k]):
+                return float(_buf[-k])
+            return _fallback
 
         r7 = [v for v in buf[-7:] if not math.isnan(v)]
         r14 = [v for v in buf[-14:] if not math.isnan(v)]
@@ -427,8 +429,8 @@ def generate_forecasts_and_stockout_alerts(db: Session, sim_date: dt.date | None
     for b in all_batches:
         if b.quality_status == "usable" and b.expiry_date > as_of and (b.quantity - b.reserved_quantity) > 0:
             usable_batches_by_fm.setdefault((b.facility_id, b.medicine_id), []).append(b)
-    for k in usable_batches_by_fm:
-        usable_batches_by_fm[k].sort(key=lambda b: b.expiry_date)
+    for b_list in usable_batches_by_fm.values():
+        b_list.sort(key=lambda b: b.expiry_date)
 
     # Pending confirmed POs arriving after as_of
     pos_by_fm: Dict[Tuple[str, str], List[PurchaseOrder]] = {}
@@ -481,7 +483,6 @@ def generate_forecasts_and_stockout_alerts(db: Session, sim_date: dt.date | None
                 continue
             pts = series_map.get((fid, mid), [])
             vals = [float("nan") if req is None else req for _, req, _ in pts]
-            known_vals = [v for v in vals if not math.isnan(v)]
             censored_count = sum(1 for _, _, c in pts if c)
 
             static_feats = {
@@ -630,7 +631,7 @@ def generate_forecasts_and_stockout_alerts(db: Session, sim_date: dt.date | None
                     else []
                 )
                 + (
-                    [f"No confirmed replenishment PO on record within horizon."]
+                    ["No confirmed replenishment PO on record within horizon."]
                     if next_po_days is None and prob_14d >= 0.1
                     else []
                 )
@@ -969,7 +970,7 @@ def explain_forecast_features(db: Session, facility_id: str, medicine_id: str) -
     importances = xgb.feature_importances_
     global_gains = [
         {"feature": col, "global_importance": round(float(imp), 4), "current_value": round(feature_vec[col], 3)}
-        for col, imp in sorted(zip(FEATURE_COLS, importances), key=lambda x: -x[1])[:8]
+        for col, imp in sorted(zip(FEATURE_COLS, importances, strict=True), key=lambda x: -x[1])[:8]
     ]
 
     # Local sensitivity: shift lag/rolling features by +20% and observe prediction delta
@@ -1051,3 +1052,4 @@ def refresh_inventory_alerts(db: Session, affected: set[tuple[str, str]]) -> Non
     if affected:
         db.flush()
         generate_forecasts_and_stockout_alerts(db, affected=affected)
+        bump_cache_epoch()

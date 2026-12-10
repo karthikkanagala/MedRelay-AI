@@ -81,6 +81,12 @@ Command suite:
 .\.venv\Scripts\python.exe scripts/evaluate_ocr.py --modes tesseract
 .\.venv\Scripts\python.exe scripts/check_secrets.py
 ```
+Frontend verification (`frontend/`):
+```powershell
+npm run lint
+npm run build
+npx playwright test --reporter=list
+```
 
 ### Chronological Demand Forecasting (`255d` Train / `55d` Val / `55d` Test, `42` Censored Excluded)
 | Model | Val MAE | Val WAPE | Test MAE | Test WAPE | Selected |
@@ -96,9 +102,9 @@ Command suite:
 - **Network-Wide Projected Expiry Reduction (`30d`)**: **`35.32%`** (**`INR 18,246`** projected expiry-loss savings across `822` rescuable units)
 - **Simulated Network Resilience Score**: **`96.32 / 100`** (internal synthetic index only)
 
-### Live Gemini Function Calling & Multimodal OCR Evaluation
-- **Supply Copilot Function Calling (`F051`)**: Verified live on `gemini-3.5-flash-lite` via `google-genai` Interactions API across 3 supply-chain queries (`6` API calls, `0` failed, `0` HTTP `429`s; offline deterministic fallback tested separately) — see [Gemini Evaluation](docs/GEMINI_EVALUATION.md).
-- **Multimodal Register OCR (`F063`, `PARTIAL`)**: Local Tesseract evaluated across all `10` synthetic fixtures (`69.23%` field accuracy, `0` missed, `0` invented, `0` invalid accepted); `auto` fallback achieved `90.48%` on the `5`-case bounded subset (`100.0%` / `36/36` across the `5` completed `v1beta` Gemini synthetic fixtures containing `6` expected rows). *Limitation*: Multimodal inventory extraction has been evaluated using synthetic register fixtures. Additional validation on genuine handwritten field photographs remains necessary before generalizing performance to real-world registers ([OCR Evaluation](docs/OCR_EVALUATION.md)).
+### Live Gemini Function Calling & Multimodal Inventory Extraction
+- **Supply Copilot Function Calling (`F051`)**: Verified live on `gemini-3.5-flash-lite` via `google-genai` Interactions API across 3 supply-chain queries (`6` API calls, `0` failed, `0` HTTP `429`s within the experimental budget of `24` generation attempts + `1` model metadata lookup = `25` cumulative HTTP calls; offline deterministic fallback tested separately) — see [Gemini Evaluation](docs/GEMINI_EVALUATION.md).
+- **Multimodal Inventory Extraction**: Local Tesseract evaluated across all `10` synthetic fixtures (`69.23%` field accuracy, `0` missed, `0` invented, `0` invalid accepted); `auto` fallback achieved `90.48%` on the `5`-case bounded subset (`100.0%` / `36/36` across the `5` completed `v1beta` Gemini synthetic fixtures containing `6` expected rows). *Limitation*: Multimodal inventory extraction has been evaluated using synthetic register fixtures; additional validation on genuine handwritten field photographs remains necessary before generalizing performance to real-world registers ([OCR Evaluation](docs/OCR_EVALUATION.md)). Note: Reproducing `evaluate_ocr.py` requires staging the ignored `artifacts/ocr-fixtures/` test pack locally.
 
 ---
 
@@ -110,10 +116,11 @@ MedRelay AI is **Cloud Run-ready** as a single-container web application ([`Dock
 - **Optional Backup Target**: [render.yaml](render.yaml) | [Deployment Overview](docs/DEPLOYMENT.md)
 - **Status**: Linux container build and live `.run.app` deployment remain pending execution on Google Cloud Build / Cloud Run (no live public URL is published until deployed and verified). Container storage on free/ephemeral tiers is temporary and resets runtime changes to the `08/12/2026` snapshot on instance restarts.
 
-## Security & Governance
+## Security, Accessibility & Governance
 
-- Strong runtime JWT secret enforcement (`MEDRELAY_JWT_SECRET >= 32` chars) in `production`, per-IP rate limiting, bounded upload sizes (`5 MB`), and non-mutating public Demo Sandbox isolation.
-- Automated redacted secret scanning via [`scripts/check_secrets.py`](scripts/check_secrets.py) (`AIza` & `AQ.` key detection, `0` current working-tree findings) and GitHub Actions ([`.github/workflows/security-scan.yml`](.github/workflows/security-scan.yml)). See [Security Audit](docs/SECURITY_AUDIT.md) and [Secret Remediation](docs/SECRET_REMEDIATION.md) for historical commit disclosures.
+- Strong runtime JWT secret enforcement (`MEDRELAY_JWT_SECRET >= 32` chars) in `production`, per-IP rate limiting, HTTP security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Content-Security-Policy`, `Cache-Control: no-store` on `/api/auth/*`), CSV formula-injection neutralization, bounded uploads (`5 MB`, `12M` pixel cap, `10,000`-row cap), and non-mutating public Demo Sandbox isolation.
+- Accessibility checks verified `0` critical or serious `@axe-core/playwright` violations (`wcag2a`/`wcag2aa`/`wcag21aa`/`wcag22aa`) across all `18` pages, the keyboard-accessible Command Palette dialog, Light/Dark themes, and `320px`/`375px`/`768px` responsive viewports (`prefers-reduced-motion` supported; manual keyboard Tab/Escape checks performed, screen-reader testing pending).
+- Automated redacted secret scanning via [`scripts/check_secrets.py`](scripts/check_secrets.py) (`AIza` & `AQ.` key detection, `0` current working-tree findings), Ruff/Bandit static checks, and GitHub Actions ([`.github/workflows/security-scan.yml`](.github/workflows/security-scan.yml) and [`.github/workflows/ci.yml`](.github/workflows/ci.yml)). See [Security Audit](docs/SECURITY_AUDIT.md) and [Secret Remediation](docs/SECRET_REMEDIATION.md) for historical commit and dependency disclosures.
 
 ---
 

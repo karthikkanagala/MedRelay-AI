@@ -1,7 +1,14 @@
-import csv, random, math, datetime as dt, pathlib, zipfile, json
+import csv
+import datetime as dt
+import json
+import math
+import pathlib
+import random
 from collections import defaultdict
+
 R=random.Random(20261208)
 import argparse
+
 parser=argparse.ArgumentParser(description='Generate the fictional MedRelay AI seed dataset.')
 parser.add_argument('--output', default='data/seed')
 parser.add_argument('--overwrite', action='store_true', help='Allow overwriting the generated seed files')
@@ -46,7 +53,7 @@ counts={}
 fac=[]
 for i in range(1,16):
  typ='PHC' if i in (1,4,7,10,13,14,15) else 'CHC' if i in (3,6,9,12) else 'district_hospital' if i in (2,5) else 'urban_hospital' if i==8 else 'warehouse'
- fac.append((f'F{i:03}',FACILITY_NAMES[i],typ,'rural' if typ in ('PHC','CHC') else 'urban',round(16.5+R.uniform(-.22,.22),4),round(81.5+R.uniform(-.22,.22),4),R.randint(20,95) if typ=='PHC' else R.randint(5,35),day(-R.choice([0,0,0,1,1,2,5]) if i not in (1,2,3,4) else 0),f'F011' if i!=11 else '',1))
+ fac.append((f'F{i:03}',FACILITY_NAMES[i],typ,'rural' if typ in ('PHC','CHC') else 'urban',round(16.5+R.uniform(-.22,.22),4),round(81.5+R.uniform(-.22,.22),4),R.randint(20,95) if typ=='PHC' else R.randint(5,35),day(-R.choice([0,0,0,1,1,2,5]) if i not in (1,2,3,4) else 0),'F011' if i!=11 else '',1))
 counts['facilities']=write('facilities',['facility_id','name','facility_type','area_type','latitude','longitude','access_difficulty_score','last_verified_date','parent_facility_id','active'],fac)
 medspec=[('Oral rehydration salts','20.5 g','powder','sachet',8,0),('Paracetamol','500 mg','tablet','tablet',2,0),('Amoxicillin','500 mg','capsule','capsule',6,0),('Metformin','500 mg','tablet','tablet',3,0),('Amlodipine','5 mg','tablet','tablet',2,0),('Salbutamol','100 mcg/dose','inhaler','inhaler',140,0),('Zinc sulfate','20 mg','tablet','tablet',3,0),('Cetirizine','10 mg','tablet','tablet',2,0),('Omeprazole','20 mg','capsule','capsule',4,0),('Ferrous sulfate','200 mg','tablet','tablet',2,0),('Folic acid','5 mg','tablet','tablet',1,0),('Azithromycin','500 mg','tablet','tablet',15,0),('Ceftriaxone','1 g','injection','vial',45,0),('Insulin regular','100 IU/mL','injection','vial',160,1),('Hydrocortisone','100 mg','injection','vial',60,0),('Adrenaline','1 mg/mL','injection','ampoule',22,0),('Atropine','0.6 mg/mL','injection','ampoule',15,0),('Sodium chloride','0.9% 500 mL','infusion','bottle',30,0),('Ringer lactate','500 mL','infusion','bottle',35,0),('Dextrose','5% 500 mL','infusion','bottle',28,0),('Ibuprofen','400 mg','tablet','tablet',3,0),('Doxycycline','100 mg','capsule','capsule',5,0),('Losartan','50 mg','tablet','tablet',4,0),('Enalapril','5 mg','tablet','tablet',3,0),('Glibenclamide','5 mg','tablet','tablet',2,0),('Clotrimazole','1% 20 g','cream','tube',35,0),('Povidone iodine','10% 100 mL','solution','bottle',45,0),('Lidocaine','2% 30 mL','injection','vial',30,0),('Magnesium sulfate','50% 2 mL','injection','ampoule',18,0),('Oxytocin','10 IU/mL','injection','ampoule',25,1)]
 meds=[(f'M{i:03}',*s,3 if i in (1,13,14,15,16,17,18,19,20,29,30) else 2 if i<13 else 1,3 if i==1 else 7) for i,s in enumerate(medspec,1)]

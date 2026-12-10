@@ -5,7 +5,7 @@ Command (executed with `MEDRELAY_GEMINI_API_KEY` overridden to offline blank ins
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v backend/tests/
 ```
-Result: **27 passed, 7 warnings in 197.10s (0:03:17)** (`test_deployment_readiness.py` 7/7, `test_final_features.py` 3/3, `test_medrelay_core.py` 8/8, `test_medrelay_phase2.py` 9/9).
+Result: **32 passed, 0 warnings in 273.55s (0:04:33)** (`test_deployment_readiness.py` 7/7, `test_final_features.py` 3/3, `test_medrelay_core.py` 8/8, `test_medrelay_phase2.py` 9/9, `test_quality_security_perf.py` 5/5) — **`86%` overall statement coverage** (`4498` statements via `pytest --cov=backend/app`).
 
 ### Phase 1 Core Regression Tests (`test_medrelay_core.py` — 8/8 PASSED)
 - `test_seed_import_and_idempotency`: PASSED
@@ -42,11 +42,18 @@ Result: **27 passed, 7 warnings in 197.10s (0:03:17)** (`test_deployment_readine
 - `test_f051_copilot_guardrails_mocked_tool_calling_and_fallbacks`: PASSED (mocked Interactions tool execution, invalid tool rejection, invalid Pydantic arg rejection, HTTP `429` cooldown fallback, budget cap enforcement, key redaction, `security_refusal`)
 - `test_f063_ocr_security_validation_and_gemini_fallback`: PASSED (recalled/expired marked `transferable_safe=False`, `-5` rejected without sign-flip, `null` quantity flagged for manual review without fabrication, unknown facility `F999` & duplicates rejected, auto-fallback verified, `demo_reviewer` blocked `403` from committing imports)
 
+### Code Quality, Security, Efficiency & Canonical Challenge Tests (`test_quality_security_perf.py` — 5/5 PASSED)
+- `test_security_headers_and_csv_formula_protection`: PASSED (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Content-Security-Policy`, `Cache-Control: no-store` on auth routes, CSV formula neutralization preserving negative numbers)
+- `test_network_atlas_predictive_procurement_truststock_and_impact_endpoints`: PASSED (verified NetworkX graph, facility health, Shortage Atlas, Outcome Learning, heatmap/seasonal/censored/explain/monitoring, budget-constrained procurement, PDF/CSV impact export)
+- `test_invalid_state_transitions_cold_chain_and_upload_bounds`: PASSED (invalid file type `400`, negative quantity rejected, cold-chain constraint enforced, skipped transition `409`, cache epoch invalidation on mutation)
+- `test_demo_isolation_expiry_rate_limit_and_gemini_guard_limits`: PASSED (multi-session sandbox isolation, expired token `401`, sliding-window `429`, Gemini key redaction, HTTP `429` cooldown, per-session request cap)
+- `test_canonical_challenge_reference_workflow`: PASSED (isolated 3-facility reference scenario verifying ~4-day depletion forecast on Facility A `5` units, Facility B surplus + near-expiry FEFO selection, safety validation, proposal creation, full `APPROVED -> RESERVED -> IN_TRANSIT -> RECEIVED` transition, and audit logs)
+
 ---
 
 ## 2. Live Gemini & OCR Evaluations
 - **Live Gemini API Verification** ([`docs/GEMINI_EVALUATION.md`](GEMINI_EVALUATION.md)):
-  - Model: `gemini-3.5-flash-lite` (free-tier Google AI Studio project, bounded `24 / 25` cumulative actual requests used; `0` HTTP `429`s).
+  - Model: `gemini-3.5-flash-lite` (free-tier Google AI Studio project, experimental budget: **`24` generation attempts + `1` model metadata lookup = `25` cumulative HTTP calls**, `0` HTTP `429`s).
   - Live F051 multi-turn Interactions function calling (`6` calls across `3` questions): verified `forecast_shortages({})`, `explain_rejected_options({"medicine_id": "M001"})`, and `simulate_emergency({"closed_route_id": "R-F003-F001", "medicine_id": "M001"})` with grounded explanations (`11.1s–14.7s`).
 - **OCR Evaluation** ([`docs/OCR_EVALUATION.md`](OCR_EVALUATION.md)):
   - `.\.venv\Scripts\python.exe scripts/evaluate_ocr.py --modes tesseract,auto --max-auto-cases 5 --auto-indices 0,1,2,3,6`
@@ -60,21 +67,28 @@ Result: **27 passed, 7 warnings in 197.10s (0:03:17)** (`test_deployment_readine
 ```powershell
 .\.venv\Scripts\python.exe scripts/evaluate_project.py
 ```
-Result: **11 / 11 checks PASSED (`2179.1 ms`, `exit code 0`)**, `xgboost_cpu` (`val_mae: 1.1584`, `test_mae: 1.1715`), M001 SC02 availability `76.94% -> 97.80%` (`625` unmet reduced, `88` stockout days prevented, `153` units rescued, `0` donor safety violations, `96.32` resilience score), Copilot `local_deterministic` verified when Gemini disabled.
+Result: **11 / 11 checks PASSED (`1301.9 ms`, `exit code 0`)**, `xgboost_cpu` (`val_mae: 1.1584`, `test_mae: 1.1715`), M001 SC02 availability `76.94% -> 97.80%` (`625` unmet reduced, `88` stockout days prevented, `153` units rescued, `0` donor safety violations, `96.32` resilience score), Copilot `local_deterministic` verified when Gemini disabled.
 
 ---
 
-## 4. Frontend Production Build & Playwright E2E Suite (`frontend/`)
-- **Build (`npm run build`)**: **0 TypeScript/Vite errors** (`2224 modules transformed`, `dist/assets/index-1m8gzh_K.js` `938.12 kB`).
+## 4. Frontend Lint, Production Build & Playwright E2E / Accessibility Suite (`frontend/`)
+- **Lint (`npm run lint`)**: **0 ESLint errors** (`61` non-blocking type/hook warnings).
+- **Build (`npm run build`)**: **0 TypeScript/Vite errors** (`2225` modules transformed into `27` route/vendor chunks via React `lazy`/`Suspense`; initial entry `54.19 kB` + `vendor-react` `164.50 kB` = **`218.69 kB` (`69.33 kB` gzip)**, down from `938.12 kB` monolithic initial JS).
 - **Playwright (`npx playwright test --reporter=list`)** against single-service production Uvicorn (`0.0.0.0:5173`, `MEDRELAY_ENV=production`, `MEDRELAY_GEMINI_API_KEY=" "`, `MEDRELAY_RATE_LIMIT_ENABLED=true`, `MEDRELAY_ADMIN_MAINTENANCE_ENABLED=false`):
-  - `tests\e2e_demo.spec.ts` (`8.1s`): PASSED (including `Launch Interactive Demo`, F019 Proactive Repositioning panel & TrustStock OCR mode selector)
-  - `tests\qa_full_audit.spec.ts` (`14.5s`): PASSED (19 route/button/theme/language checkpoints + Interactive Demo Sandbox & Pharmacist/Auditor RBAC + `390×844` mobile check)
-  - `tests\recovery.spec.ts` (`2.8s` + `2.1s`): PASSED
-  - **Total: 4 passed (34.3s)**, `0` console errors.
+  - `tests\a11y.spec.ts` (`30.4s`): PASSED (`0` critical/serious `@axe-core/playwright` violations under `wcag2a`/`wcag2aa`/`wcag21aa`/`wcag22aa` across Landing, Login, all `16` workspace routes, Command Palette dialog + Escape focus restoration, Light & Dark modes, and `768px`/`375px`/`320px` responsive viewports with zero horizontal overflow)
+  - `tests\e2e_demo.spec.ts` (`6.5s`): PASSED (including `Launch Interactive Demo`, F019 Proactive Repositioning panel & TrustStock OCR mode selector)
+  - `tests\qa_full_audit.spec.ts` (`17.6s`): PASSED (19 route/button/theme/language checkpoints + Interactive Demo Sandbox & Pharmacist/Auditor RBAC + `390×844` mobile check)
+  - `tests\recovery.spec.ts` (`2.7s` + `2.5s`): PASSED
+  - **Total: 5 passed (1.2m)**, `0` console errors.
 
 ---
 
-## 5. Redacted Secret Scanner (`scripts/check_secrets.py`)
+## 5. Static Analysis, Dependency Audits & Redacted Secret Scanner
+- **Ruff (`ruff check backend scripts`)**: **`All checks passed!` (`exit code 0`)**.
+- **Bandit (`bandit -r backend/app -q`)**: **`0 High`, `0 Medium`, `6 Low`** informational notes (in-memory dummy `User` `password_hash=""` and `subprocess` without `shell=True`).
+- **Python Dependency Audit (`pip-audit --local`)**: **`No known vulnerabilities found`** (`pytest` updated to `>=9.0.3,<10.0.0` in `backend/requirements.txt`).
+- **Frontend Dependency Audit (`npm audit --omit=dev`)**: `2` `react-router` advisories (`1 moderate`, `1 high`; SSR-hydration/redirect vectors unreached in client-only SPA without SSR hydration; `@7` breaking upgrade deferred). Dev-only `esbuild` advisory (`moderate`, Vite dev server only).
+- **Redacted Secret Scanner (`scripts/check_secrets.py`)**:
 ```powershell
 .\.venv\Scripts\python.exe scripts/check_secrets.py
 ```

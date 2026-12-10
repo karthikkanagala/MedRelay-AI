@@ -76,6 +76,7 @@ export const RedistributionPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             {params.get("facility_id") && <span className="text-xs">Alert at {params.get("facility_id")}</span>}
             <select
+              aria-label="Select medicine for redistribution"
               value={medId}
               onChange={(e) => setMedId(e.target.value)}
               className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
@@ -87,11 +88,11 @@ export const RedistributionPage: React.FC = () => {
               ))}
             </select>
             <button onClick={() => runOptimizer(false)} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold">
-              <Play className="w-3.5 h-3.5" />
+              <Play className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Preview Optimization</span>
             </button>
             {canPersist && (
-              <button onClick={() => runOptimizer(true)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold">
+              <button onClick={() => runOptimizer(true)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold">
                 <Activity className="w-3.5 h-3.5" />
                 <span>Create Proposals for Approval</span>
               </button>
@@ -189,12 +190,12 @@ export const RedistributionPage: React.FC = () => {
             </div>
             <div className="grid sm:grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Closed Route ID (e.g. R-F003-F001)</label>
-                <input value={closedRoute} onChange={(e) => setClosedRoute(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
+                <label htmlFor="planb-closed-route" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Closed Route ID (e.g. R-F003-F001)</label>
+                <input id="planb-closed-route" value={closedRoute} onChange={(e) => setClosedRoute(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Declined Donor Facility (optional, e.g. F003)</label>
-                <input value={declinedDonor} onChange={(e) => setDeclinedDonor(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
+                <label htmlFor="planb-declined-donor" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Declined Donor Facility (optional, e.g. F003)</label>
+                <input id="planb-declined-donor" value={declinedDonor} onChange={(e) => setDeclinedDonor(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono" />
               </div>
             </div>
             {planB && (

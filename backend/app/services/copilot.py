@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import datetime as dt
 import json
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
@@ -12,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.models import Facility, InventoryBatch, Medicine, StockoutAlert, TransportRoute, User
+from backend.app.services.cache_utils import get_cache_epoch
 from backend.app.services.digital_twin import run_digital_twin_simulation
 from backend.app.services.equity_planb import compare_equity_policies, generate_plan_b
 from backend.app.services.expiry import compute_expiry_shield_report
@@ -717,7 +717,7 @@ def ask_copilot(db: Session, *, query: str, user: User, language: str = "en") ->
         }
 
     gemini_active = has_gemini_api_key()
-    cache_key = f"{'gem' if gemini_active else 'loc'}:{language}:{ql}"
+    cache_key = f"{get_cache_epoch()}:{'gem' if gemini_active else 'loc'}:{language}:{ql}"
     now = time.time()
     if cache_key in _CACHE and now - _CACHE[cache_key][0] < CACHE_TTL_SEC:
         return {**_CACHE[cache_key][1], "cached": True}
@@ -727,14 +727,18 @@ def ask_copilot(db: Session, *, query: str, user: User, language: str = "en") ->
     if gemini_active:
         try:
             out = _run_gemini_function_calling(db, query=clean_q, language=language, session_key=session_key)
+            while len(_CACHE) >= 64:
+                del _CACHE[next(iter(_CACHE))]
             _CACHE[cache_key] = (now, out)
             return out
-        except (GeminiGuardError, ValueError, Exception) as exc:
+        except (GeminiGuardError, ValueError, RuntimeError) as exc:
             fallback_reason = redact_gemini_secrets(str(exc))[:200]
 
     local_res = _deterministic_local_copilot(db, clean_q, language=language)
     if fallback_reason:
         local_res = {**local_res, "fallback_reason": fallback_reason}
 
+    while len(_CACHE) >= 64:
+        del _CACHE[next(iter(_CACHE))]
     _CACHE[cache_key] = (now, local_res)
     return local_res

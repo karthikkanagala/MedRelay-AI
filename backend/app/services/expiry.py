@@ -17,8 +17,6 @@ from backend.app.models import (
     PurchaseOrder,
     TransportRoute,
 )
-
-
 from backend.app.services.redistribution import _compute_safe_surplus_for_facility
 
 

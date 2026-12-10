@@ -141,7 +141,7 @@ export const ApprovalsPage: React.FC = () => {
                   {canAct && next && (
                     <button
                       onClick={() => handleTransition(p.proposal_id, next.target)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>{next.label}</span>

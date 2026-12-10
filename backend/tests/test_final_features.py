@@ -2,17 +2,14 @@ from __future__ import annotations
 
 import datetime as dt
 import io
-import json
 import os
 import secrets
-import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw, ImageFont
-
+from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -23,14 +20,12 @@ from backend.app.models import (
     InventoryBatch,
     Medicine,
     StockoutAlert,
-    TransportRoute,
     TransferProposal,
+    TransportRoute,
     User,
 )
-from backend.app.services import auth as auth_service
 from backend.app.services import copilot as copilot_service
-from backend.app.services import equity_planb
-from backend.app.services import gemini_guard
+from backend.app.services import equity_planb, gemini_guard
 from backend.app.services.forecasting import (
     generate_forecasts_and_stockout_alerts,
     train_and_evaluate_forecaster,
