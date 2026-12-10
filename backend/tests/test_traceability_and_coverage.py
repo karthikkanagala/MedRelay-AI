@@ -536,6 +536,102 @@ def test_inventory_quality_malformed_uploads_ocr_and_offline_conflicts(trace_env
     assert r_sync.json()["conflict_count"] == 3
 
 
+def test_ocr_multivariant_tsv_field_inspection_and_strict_quality(trace_env, monkeypatch):
+    """Multi-variant native-res OCR, TSV consensus, cropped suggestions, and strict quality checks."""
+    monkeypatch.setattr(inventory_quality, "_find_tesseract_binary", lambda: "/usr/bin/tesseract")
+    calls_seen: list[str] = []
+
+    def fake_subprocess_run(cmd, **_kwargs):
+        psm = cmd[cmd.index("--psm") + 1]
+        has_wl = any("tessedit_char_whitelist" in str(x) for x in cmd)
+        calls_seen.append(f"psm{psm}{'_wl' if has_wl else ''}")
+        if has_wl:
+            return SimpleNamespace(
+                returncode=0,
+                stdout="level\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n5\t1\t1\t1\t1\t0\t0\t60\t30\t91\tF001\n",
+            )
+        if psm in {"6", "4"}:
+            conf_base = 94 if psm == "6" else 92
+            tsv = (
+                "level\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+                f"5\t1\t1\t1\t1\t60\t170\t80\t38\t{conf_base}\tF001,\n"
+                f"5\t1\t1\t1\t2\t150\t170\t80\t38\t{conf_base - 1}\tM001,\n"
+                f"5\t1\t1\t1\t3\t240\t170\t180\t38\t{conf_base - 2}\tB-TSV-1,\n"
+                f"5\t1\t1\t1\t4\t430\t170\t40\t38\t{conf_base + 1}\t45,\n"
+                f"5\t1\t1\t1\t5\t480\t170\t140\t38\t{conf_base + 2}\t2027-08-15,\n"
+                f"5\t1\t1\t1\t6\t630\t170\t90\t38\t{conf_base + 1}\tusable\n"
+            )
+            return SimpleNamespace(returncode=0, stdout=tsv)
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(inventory_quality.subprocess, "run", fake_subprocess_run)
+    big_png_buf = io.BytesIO()
+    Image.new("RGB", (1560, 340), color=(255, 255, 255)).save(big_png_buf, format="PNG")
+    diag_tsv: dict = {}
+    orig_decoded = inventory_quality._decode_original_rgb(big_png_buf.getvalue())
+    assert orig_decoded.size == (1560, 340)
+    tsv_rows, _ = inventory_quality._run_tesseract_ocr(
+        orig_decoded,
+        diag_tsv,
+        orig_img=orig_decoded,
+        known_facilities={"F001"},
+        known_medicines={"M001"},
+    )
+    assert len(tsv_rows) == 1 and tsv_rows[0]["batch_id"] == "B-TSV-1"
+    assert diag_tsv["tesseract_variant"].startswith("orig_")
+    assert diag_tsv["ocr_consensus_count"] >= 2 and "psm4" in calls_seen
+
+    def fake_foo1_run(cmd, **_kwargs):
+        has_wl = any("tessedit_char_whitelist=F0123456789" in str(x) for x in cmd)
+        if has_wl:
+            return SimpleNamespace(
+                returncode=0,
+                stdout="level\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n5\t1\t1\t1\t1\t0\t0\t80\t38\t89\tF001\n",
+            )
+        tsv = (
+            "level\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+            "5\t1\t1\t1\t1\t60\t170\t80\t38\t61\tFOO1,\n"
+            "5\t1\t1\t1\t2\t150\t170\t80\t38\t91\tM001,\n"
+            "5\t1\t1\t1\t3\t240\t170\t180\t38\t90\tB-AMBIG-TSV,\n"
+            "5\t1\t1\t1\t4\t430\t170\t40\t38\t92\t45,\n"
+            "5\t1\t1\t1\t5\t480\t170\t140\t38\t93\t2027-08-15,\n"
+            "5\t1\t1\t1\t6\t630\t170\t90\t38\t91\tusable\n"
+        )
+        return SimpleNamespace(returncode=0, stdout=tsv)
+
+    monkeypatch.setattr(inventory_quality.subprocess, "run", fake_foo1_run)
+    foo_rows, _ = inventory_quality._run_tesseract_ocr(
+        orig_decoded,
+        {},
+        orig_img=orig_decoded,
+        known_facilities={"F001"},
+        known_medicines={"M001"},
+    )
+    assert foo_rows[0]["facility_id"] == "FOO1"
+    assert foo_rows[0]["suggested_candidates"]["facility_id"]["possible_candidate"] == "F001"
+
+    with trace_env["Session"]() as db:
+        foo_val = inventory_quality._validate_structured_rows(
+            db, filename="foo1.png", raw_rows=foo_rows, extraction_method="tesseract_local_ocr", strict_quality=True
+        )
+        assert foo_val["valid_count"] == 0 and foo_val["can_commit"] is False
+
+        noq_rows = inventory_quality._parse_text_lines_to_rows(["F001 M001 B-NOQ-1 25 2027-08-15"])
+        assert noq_rows[0]["quality_status"] is None
+        noq_val = inventory_quality._validate_structured_rows(
+            db, filename="noq.png", raw_rows=noq_rows, extraction_method="tesseract_local_ocr", strict_quality=True
+        )
+        assert noq_val["valid_count"] == 0 and noq_val["review_count"] == 1
+
+    monkeypatch.setattr(
+        inventory_quality.subprocess,
+        "run",
+        lambda *_a, **_k: (_ for _ in ()).throw(inventory_quality.subprocess.TimeoutExpired(cmd="tesseract", timeout=4)),
+    )
+    to_rows, to_lines = inventory_quality._run_tesseract_ocr(orig_decoded, {})
+    assert to_rows == [] and to_lines == []
+
+
 def test_end_to_end_api_surface_localization_and_rate_limiter(trace_env):
     """Smoke-verify remaining REST endpoints, demo sandbox API, safe-retrain, recall release, localization & rate limiting."""
     client = trace_env["client"]

@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 import openpyxl
 from fastapi import HTTPException
 from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
@@ -84,6 +85,7 @@ def _validate_structured_rows(
     raw_rows: List[Dict[str, Any]],
     extraction_method: str = "tabular",
     diagnostics: Optional[Dict[str, Any]] = None,
+    strict_quality: bool = False,
 ) -> Dict[str, Any]:
     """Validate structured inventory rows without modifying SQLite stock."""
     as_of = settings.sim_date
@@ -108,18 +110,47 @@ def _validate_structured_rows(
         qty_raw = "" if raw_qty_val is None else str(raw_qty_val).strip()
         exp_raw = "" if row.get("expiry_date") is None else str(row.get("expiry_date", "")).strip()
         qual_val = row.get("quality_status")
-        qual = "usable" if qual_val is None or str(qual_val).strip() == "" else str(qual_val).strip().lower()
+        qual_str = "" if qual_val is None else str(qual_val).strip().lower()
+        suggested = row.get("suggested_candidates") if isinstance(row.get("suggested_candidates"), dict) else {}
 
         row_errs: List[str] = []
-        needs_review = False
+        needs_review = bool(row.get("human_verification_required"))
         is_duplicate = False
 
+        if not qual_str:
+            if strict_quality:
+                qual = ""
+                needs_review = True
+                row_errs.append("Missing or unreadable quality_status — manual review required (never defaulted to usable)")
+            else:
+                qual = "usable"
+        elif qual_str in ("?", "??", "???", "null", "none", "unreadable", "[unreadable]"):
+            qual = qual_str
+            needs_review = True
+            row_errs.append(f"Unreadable quality_status '{qual}' — manual review required (never defaulted to usable)")
+        elif qual_str not in VALID_QUALITY:
+            qual = qual_str
+            row_errs.append(f"Invalid quality_status '{qual}'")
+            needs_review = True
+        else:
+            qual = qual_str
+
         if not fid or fid not in facilities:
-            row_errs.append(f"Unknown facility_id '{fid}'")
+            sug_fac = suggested.get("facility_id", {}).get("possible_candidate") if isinstance(suggested.get("facility_id"), dict) else None
+            if sug_fac:
+                needs_review = True
+                row_errs.append(f"Unknown facility_id '{fid}' (possible candidate: {sug_fac} — human verification required)")
+            else:
+                row_errs.append(f"Unknown facility_id '{fid}'")
         if not mid or mid not in medicines:
-            row_errs.append(
-                f"Unknown medicine_id '{mid}' (exact identity required; strengths/formulations are never auto-merged)"
-            )
+            sug_med = suggested.get("medicine_id", {}).get("possible_candidate") if isinstance(suggested.get("medicine_id"), dict) else None
+            if sug_med:
+                needs_review = True
+                row_errs.append(f"Unknown medicine_id '{mid}' (possible candidate: {sug_med} — human verification required)")
+            else:
+                row_errs.append(
+                    f"Unknown medicine_id '{mid}' (exact identity required; strengths/formulations are never auto-merged)"
+                )
         if not bid:
             row_errs.append("Missing batch_id")
             needs_review = True
@@ -158,9 +189,9 @@ def _validate_structured_rows(
                 row_errs.append(f"Invalid ISO expiry_date '{exp_raw}'")
                 needs_review = True
 
-        if qual not in VALID_QUALITY:
-            row_errs.append(f"Invalid quality_status '{qual}'")
-            needs_review = True
+        if qual and qual not in VALID_QUALITY and qual not in ("?", "??", "???", "null", "none", "unreadable", "[unreadable]"):
+            # Error already appended above when invalid
+            pass
 
         expired_on_arrival = bool(exp_date is not None and exp_date <= as_of)
         restricted_quality = qual in ("recalled", "quarantined", "damaged")
@@ -178,8 +209,9 @@ def _validate_structured_rows(
                         "batch_id": bid or None,
                         "quantity": parsed_qty,
                         "expiry_date": exp_date.isoformat() if exp_date else (exp_raw or None),
-                        "quality_status": qual,
+                        "quality_status": qual or None,
                         "reasons": row_errs,
+                        **({"suggested_candidates": suggested} if suggested else {}),
                     }
                 )
             extracted_rows.append(
@@ -189,10 +221,11 @@ def _validate_structured_rows(
                     "batch_id": bid or None,
                     "quantity": parsed_qty,
                     "expiry_date": exp_date.isoformat() if exp_date else (exp_raw or None),
-                    "quality_status": qual,
+                    "quality_status": qual or None,
                     "disposition": disposition,
                     "transferable_safe": False,
                     "errors": row_errs,
+                    **({"suggested_candidates": suggested} if suggested else {}),
                 }
             )
         else:
@@ -484,6 +517,42 @@ def _illumination_normalize(gray: Image.Image) -> Image.Image:
     return ImageOps.autocontrast(ImageOps.invert(diff), cutoff=2)
 
 
+def _decode_original_rgb(content: bytes) -> Image.Image:
+    """Decode uploaded image at native dimensions with EXIF orientation only."""
+    with Image.open(io.BytesIO(content)) as raw:
+        return ImageOps.exif_transpose(raw).convert("RGB")
+
+
+def _otsu_threshold(gray: Image.Image) -> Image.Image:
+    """Binarize grayscale image via Otsu variance maximization without resampling halos."""
+    arr = np.asarray(gray, dtype=np.uint8)
+    hist = np.bincount(arr.ravel(), minlength=256).astype(np.float64)
+    total = int(arr.size)
+    if total == 0:
+        return gray
+    sum_total = float(np.dot(np.arange(256), hist))
+    sum_b = 0.0
+    w_b = 0.0
+    max_var = -1.0
+    thresh = 127
+    for t in range(256):
+        w_b += hist[t]
+        if w_b == 0:
+            continue
+        w_f = total - w_b
+        if w_f == 0:
+            break
+        sum_b += float(t) * hist[t]
+        m_b = sum_b / w_b
+        m_f = (sum_total - sum_b) / w_f
+        var_between = w_b * w_f * (m_b - m_f) ** 2
+        if var_between > max_var:
+            max_var = var_between
+            thresh = t
+    binary = np.where(arr > thresh, 255, 0).astype(np.uint8)
+    return Image.fromarray(binary, mode="L")
+
+
 def _parse_delimited_date_row(line: str) -> Optional[Dict[str, Any]]:
     """Parse a generic comma/pipe register row anchored by an ISO date without fixing raw IDs."""
     lowered = line.lower()
@@ -512,7 +581,7 @@ def _parse_delimited_date_row(line: str) -> Optional[Dict[str, Any]]:
         return None
     fid, mid, bid = parts[0], parts[1], parts[2]
     qty_token = inline_prefix if inline_prefix else (parts[3] if date_idx >= 4 else "")
-    qual = parts[date_idx + 1].lower() if len(parts) > date_idx + 1 else "usable"
+    qual = parts[date_idx + 1].lower() if len(parts) > date_idx + 1 and parts[date_idx + 1].strip() else None
     qty_clean = qty_token.strip() if re.fullmatch(r"-?\d+", qty_token.strip()) else None
     return {
         "facility_id": fid.upper(),
@@ -540,7 +609,7 @@ def _parse_text_lines_to_rows(lines: List[str]) -> List[Dict[str, Any]]:
                     "batch_id": bid,
                     "quantity": None if qty_s is None or qty_s.startswith("?") else qty_s,
                     "expiry_date": exp_s,
-                    "quality_status": (qual or "usable").lower(),
+                    "quality_status": qual.lower() if qual else None,
                 }
             )
             continue
@@ -554,7 +623,7 @@ def _parse_text_lines_to_rows(lines: List[str]) -> List[Dict[str, Any]]:
                     "batch_id": bid,
                     "quantity": None,
                     "expiry_date": exp_s,
-                    "quality_status": (qual or "usable").lower(),
+                    "quality_status": qual.lower() if qual else None,
                 }
             )
             continue
@@ -564,75 +633,357 @@ def _parse_text_lines_to_rows(lines: List[str]) -> List[Dict[str, Any]]:
     return rows
 
 
-def _row_quality_score(rows: List[Dict[str, Any]]) -> Tuple[int, int]:
-    strict_hits = sum(
-        1
-        for r in rows
-        if re.fullmatch(r"F\d{3}", str(r.get("facility_id") or ""))
-        and re.fullmatch(r"M\d{3}", str(r.get("medicine_id") or ""))
+def _row_quality_score(
+    rows: List[Dict[str, Any]],
+    *,
+    known_facilities: Optional[set[str]] = None,
+    known_medicines: Optional[set[str]] = None,
+    mean_conf: float = 0.0,
+    consensus_hits: int = 0,
+) -> Tuple[int, int, int, int, int, float, int]:
+    complete_rows = 0
+    strict_format_hits = 0
+    db_matches = 0
+    full_field_pts = 0
+    for r in rows:
+        fid = str(r.get("facility_id") or "").upper()
+        mid = str(r.get("medicine_id") or "").upper()
+        bid = str(r.get("batch_id") or "").strip()
+        qty = r.get("quantity")
+        exp = str(r.get("expiry_date") or "").strip()
+        qual = str(r.get("quality_status") or "").strip().lower()
+
+        fmt_ok = bool(re.fullmatch(r"F\d{3}", fid) and re.fullmatch(r"M\d{3}", mid))
+        if fmt_ok:
+            strict_format_hits += 1
+        if known_facilities and fid in known_facilities:
+            db_matches += 1
+        if known_medicines and mid in known_medicines:
+            db_matches += 1
+        has_date = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", exp[:10]))
+        has_qual = qual in VALID_QUALITY
+        if bid and has_date and has_qual and qty is not None:
+            complete_rows += 1
+        full_field_pts += int(bool(fid)) + int(bool(mid)) + int(bool(bid)) + int(qty is not None) + int(has_date) + int(has_qual)
+
+    return (
+        complete_rows,
+        strict_format_hits,
+        db_matches,
+        consensus_hits,
+        full_field_pts,
+        round(mean_conf, 2),
+        len(rows),
     )
-    return (strict_hits, len(rows))
 
 
-def _run_tesseract_ocr(rgb_img: Image.Image, diagnostics: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
+def _run_tesseract_tsv(
+    tess: str,
+    img_path: Path,
+    psm: str,
+    *,
+    whitelist: Optional[str] = None,
+    timeout: float = 4.0,
+) -> Tuple[List[str], List[List[Dict[str, Any]]], float]:
+    """Execute Tesseract once with TSV output to capture reconstructed lines, word boxes, and confidences."""
+    cmd = [tess, str(img_path), "stdout", "--psm", psm, "-c", "load_system_dawg=0", "-c", "load_freq_dawg=0"]
+    if whitelist:
+        cmd.extend(["-c", f"tessedit_char_whitelist={whitelist}"])
+    cmd.append("tsv")
+    try:
+        proc = subprocess.run(
+            cmd,
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return [], [], 0.0
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return [], [], 0.0
+
+    grouped: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
+    confs: List[float] = []
+    reader = csv.DictReader(io.StringIO(proc.stdout), delimiter="\t")
+    for row in reader:
+        if row.get("level") != "5":
+            continue
+        text = (row.get("text") or "").strip()
+        if not text:
+            continue
+        try:
+            conf_val = float(row.get("conf", -1))
+        except (TypeError, ValueError):
+            conf_val = -1.0
+        if conf_val >= 0:
+            confs.append(conf_val)
+        key = (str(row.get("block_num", "0")), str(row.get("par_num", "0")), str(row.get("line_num", "0")))
+        try:
+            bbox = (
+                int(row.get("left", 0)),
+                int(row.get("top", 0)),
+                int(row.get("width", 0)),
+                int(row.get("height", 0)),
+            )
+        except (TypeError, ValueError):
+            bbox = (0, 0, 0, 0)
+        grouped.setdefault(key, []).append({"text": text, "conf": conf_val, "bbox": bbox})
+
+    lines: List[str] = []
+    line_tokens: List[List[Dict[str, Any]]] = []
+    for tokens in grouped.values():
+        lines.append(" ".join(t["text"] for t in tokens))
+        line_tokens.append(tokens)
+    mean_conf = round(sum(confs) / len(confs), 2) if confs else 0.0
+    return lines, line_tokens, mean_conf
+
+
+def _suggest_id_candidate(raw_id: str, valid_ids: Optional[set[str]]) -> Optional[str]:
+    """Find a closest known identifier strictly for human-review suggestions (never applied silently)."""
+    if not raw_id or not valid_ids:
+        return None
+    trans = str.maketrans({"O": "0", "Q": "0", "D": "0", "L": "1", "I": "1", "S": "5", "B": "8", "Z": "2"})
+    normalized = raw_id.strip().upper().translate(trans)
+    if normalized in valid_ids:
+        return normalized
+    return None
+
+
+def _inspect_field_candidates(
+    *,
+    tess: str,
+    crop_src: Image.Image,
+    parsed_rows: List[Dict[str, Any]],
+    line_tokens: List[List[Dict[str, Any]]],
+    known_facilities: Optional[set[str]],
+    known_medicines: Optional[set[str]],
+    tmp_dir: Path,
+) -> None:
+    """Run bounded cropped field checks for unknown or low-confidence identifiers without mutating raw OCR values."""
+    crop_path = tmp_dir / "field_crop.png"
+    for r in parsed_rows:
+        fid = str(r.get("facility_id") or "").upper()
+        mid = str(r.get("medicine_id") or "").upper()
+        suggestions: Dict[str, Any] = {}
+
+        # Locate matching line tokens carrying bbox & confidence
+        row_toks: List[Dict[str, Any]] = []
+        for toks in line_tokens:
+            joined = " ".join(t["text"] for t in toks).upper()
+            if fid and fid in joined:
+                row_toks = toks
+                break
+
+        for field_name, raw_val, known_set, whitelist in (
+            ("facility_id", fid, known_facilities, "F0123456789"),
+            ("medicine_id", mid, known_medicines, "M0123456789"),
+        ):
+            if not raw_val:
+                continue
+            tok = next((t for t in row_toks if raw_val in t["text"].upper()), None)
+            tok_conf = tok["conf"] if tok else -1.0
+            is_unknown = bool(known_set is not None and raw_val not in known_set)
+            is_low_conf = 0.0 <= tok_conf < 70.0
+            if not is_unknown and not is_low_conf:
+                continue
+
+            crop_reading = ""
+            if tok and tok["bbox"][2] > 0 and tok["bbox"][3] > 0:
+                x, y, bw, bh = tok["bbox"]
+                pad = 12
+                box = (
+                    max(0, x - pad),
+                    max(0, y - pad),
+                    min(crop_src.width, x + bw + pad),
+                    min(crop_src.height, y + bh + pad),
+                )
+                crop_img = crop_src.crop(box)
+                if crop_img.height < 36:
+                    scale = 48.0 / max(1, crop_img.height)
+                    crop_img = crop_img.resize(
+                        (max(1, int(crop_img.width * scale)), max(1, int(crop_img.height * scale))),
+                        Image.Resampling.LANCZOS,
+                    )
+                crop_img.save(crop_path, "PNG", dpi=(300, 300))
+                psm_field = "8" if crop_img.width < 220 else "7"
+                c_lines, _, _ = _run_tesseract_tsv(tess, crop_path, psm_field, whitelist=whitelist, timeout=2.0)
+                if c_lines:
+                    crop_reading = re.sub(r"[^A-Z0-9]", "", c_lines[0].upper())
+
+            candidate = (
+                crop_reading
+                if (known_set and crop_reading in known_set)
+                else _suggest_id_candidate(raw_val, known_set)
+            )
+            if is_unknown:
+                suggestions[field_name] = {
+                    "raw_ocr": raw_val,
+                    "possible_candidate": candidate,
+                    "crop_whitelist_reading": crop_reading or None,
+                    "confidence": round(tok_conf, 1) if tok_conf >= 0 else None,
+                    "status": "Human verification required",
+                }
+                r["human_verification_required"] = True
+            elif is_low_conf and crop_reading and crop_reading != raw_val:
+                suggestions[field_name] = {
+                    "raw_ocr": raw_val,
+                    "possible_candidate": candidate,
+                    "crop_whitelist_reading": crop_reading,
+                    "confidence": round(tok_conf, 1),
+                    "status": "Conflicting low-confidence OCR readings — human verification required",
+                }
+                r["human_verification_required"] = True
+        if suggestions:
+            r["suggested_candidates"] = suggestions
+
+
+def _run_tesseract_ocr(
+    rgb_img: Image.Image,
+    diagnostics: Dict[str, Any],
+    *,
+    orig_img: Optional[Image.Image] = None,
+    known_facilities: Optional[set[str]] = None,
+    known_medicines: Optional[set[str]] = None,
+) -> Tuple[List[Dict[str, Any]], List[str]]:
     tess = _find_tesseract_binary()
     if not tess:
         return [], []
 
-    w, h = rgb_img.size
-    tess_rgb = rgb_img.resize((w * 2, h * 2), Image.Resampling.LANCZOS) if max(w, h) < 2200 else rgb_img
-    gray = ImageOps.autocontrast(ImageOps.grayscale(tess_rgb), cutoff=1)
-    adapt = _illumination_normalize(gray)
-    # Try upscaled grayscale first, then adaptive background subtraction (fixes shadows) & bounded rotations
-    candidates: List[Tuple[str, Image.Image]] = [
-        ("gray_2x_0", gray),
-        ("adapt_2x_0", adapt),
-        ("adapt_cw6", adapt.rotate(-6, expand=True, fillcolor=255)),
-        ("adapt_ccw6", adapt.rotate(6, expand=True, fillcolor=255)),
-        ("adapt_cw90", adapt.rotate(-90, expand=True, fillcolor=255)),
-        ("adapt_ccw90", adapt.rotate(90, expand=True, fillcolor=255)),
-        ("adapt_180", adapt.rotate(180, expand=True, fillcolor=255)),
+    native_rgb = orig_img if orig_img is not None else rgb_img
+    orig_gray = ImageOps.grayscale(native_rgb)
+    orig_otsu = _otsu_threshold(orig_gray)
+
+    nw, nh = native_rgb.size
+    if max(nw, nh) < 1100:
+        scale = min(1.8, 1300.0 / float(max(1, nw, nh)))
+        scaled_gray = ImageOps.grayscale(
+            native_rgb.resize((max(1, int(nw * scale)), max(1, int(nh * scale))), Image.Resampling.LANCZOS)
+        )
+    else:
+        scaled_gray = orig_gray
+    norm_gray = ImageOps.autocontrast(scaled_gray, cutoff=0.5)
+    adapt_norm = _illumination_normalize(norm_gray)
+
+    candidates: List[Tuple[str, Image.Image, str, bool]] = [
+        ("orig_gray_psm6", orig_gray, "6", True),
+        ("orig_gray_psm4", orig_gray, "4", True),
+        ("orig_otsu_psm6", orig_otsu, "6", True),
+        ("orig_gray_psm11", orig_gray, "11", False),
+        ("norm_gray_psm6", norm_gray, "6", False),
+        ("adapt_norm_psm6", adapt_norm, "6", False),
+        ("adapt_norm_psm4", adapt_norm, "4", False),
+        ("adapt_cw6_psm6", adapt_norm.rotate(-6, expand=True, fillcolor=255), "6", False),
+        ("adapt_ccw6_psm6", adapt_norm.rotate(6, expand=True, fillcolor=255), "6", False),
+        ("adapt_cw90_psm6", adapt_norm.rotate(-90, expand=True, fillcolor=255), "6", False),
+        ("adapt_ccw90_psm6", adapt_norm.rotate(90, expand=True, fillcolor=255), "6", False),
+        ("adapt_180_psm6", adapt_norm.rotate(180, expand=True, fillcolor=255), "6", False),
     ]
 
-    best_rows: List[Dict[str, Any]] = []
-    best_lines: List[str] = []
-    best_score: Tuple[int, int] = (-1, -1)
+    evaluated: List[Dict[str, Any]] = []
+    sig_counts: Dict[Tuple[Tuple[str, str, str, str], ...], int] = {}
+    best_lines_fallback: List[str] = []
     started = time.perf_counter()
 
     with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp) / "variant.png"
-        for tag, variant in candidates:
-            if (time.perf_counter() - started) > 10.0:
+        tmp_dir = Path(tmp)
+        tmp_path = tmp_dir / "variant.png"
+        for idx, (tag, variant, psm, is_core) in enumerate(candidates):
+            if (time.perf_counter() - started) > 12.0:
                 break
-            variant.save(tmp_path, "PNG", dpi=(300, 300))
-            try:
-                proc = subprocess.run(
-                    [tess, str(tmp_path), "stdout", "--psm", "6", "-c", "load_system_dawg=0", "-c", "load_freq_dawg=0"],
-                    check=False,
-                    capture_output=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=5,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                continue
-            if proc.returncode != 0:
-                continue
-            lines = proc.stdout.splitlines()
-            parsed = _parse_text_lines_to_rows(lines)
-            score = _row_quality_score(parsed)
-            if parsed and score > best_score:
-                best_rows = parsed
-                best_lines = lines
-                best_score = score
-                diagnostics["tesseract_variant"] = tag
-                if score[0] == len(parsed):
+            if not is_core and idx >= 3 and evaluated:
+                # Stop before fallback variants only when >=2 core variants already agree on complete DB-valid rows
+                top_eval = max(evaluated, key=lambda e: e["base_score"])
+                top_sig = top_eval["sig"]
+                if (
+                    top_sig
+                    and sig_counts.get(top_sig, 0) >= 2
+                    and top_eval["mean_conf"] >= 75.0
+                    and top_eval["all_valid_and_complete"]
+                ):
                     break
-            elif not best_lines and lines:
-                best_lines = lines
-                diagnostics["tesseract_variant"] = tag
 
-    return best_rows, best_lines
+            variant.save(tmp_path, "PNG", dpi=(300, 300))
+            lines, line_tokens, mean_conf = _run_tesseract_tsv(tess, tmp_path, psm, timeout=4.0)
+            if not lines:
+                continue
+            if not best_lines_fallback:
+                best_lines_fallback = lines
+                diagnostics.setdefault("tesseract_variant", tag)
+
+            parsed = _parse_text_lines_to_rows(lines)
+            if not parsed:
+                continue
+            sig = tuple(
+                (
+                    str(r.get("facility_id") or ""),
+                    str(r.get("medicine_id") or ""),
+                    str(r.get("batch_id") or ""),
+                    str(r.get("expiry_date") or ""),
+                )
+                for r in parsed
+            )
+            sig_counts[sig] = sig_counts.get(sig, 0) + 1
+            base_score = _row_quality_score(
+                parsed,
+                known_facilities=known_facilities,
+                known_medicines=known_medicines,
+                mean_conf=mean_conf,
+                consensus_hits=0,
+            )
+            all_valid_and_complete = bool(
+                base_score[0] == len(parsed)
+                and (known_facilities is None or all(r.get("facility_id") in known_facilities for r in parsed))
+                and (known_medicines is None or all(r.get("medicine_id") in known_medicines for r in parsed))
+            )
+            evaluated.append(
+                {
+                    "tag": tag,
+                    "psm": psm,
+                    "variant_img": variant,
+                    "lines": lines,
+                    "line_tokens": line_tokens,
+                    "parsed": parsed,
+                    "sig": sig,
+                    "mean_conf": mean_conf,
+                    "base_score": base_score,
+                    "all_valid_and_complete": all_valid_and_complete,
+                }
+            )
+
+        if not evaluated:
+            return [], best_lines_fallback
+
+        winner = max(
+            evaluated,
+            key=lambda e: _row_quality_score(
+                e["parsed"],
+                known_facilities=known_facilities,
+                known_medicines=known_medicines,
+                mean_conf=e["mean_conf"],
+                consensus_hits=sig_counts.get(e["sig"], 1),
+            ),
+        )
+        # Only inspect crops on upright unrotated winners where pixel coordinates match `orig_gray`
+        crop_src = winner["variant_img"] if winner["tag"].startswith("orig_") else orig_gray
+        if not any(rot in winner["tag"] for rot in ("cw", "ccw", "180")):
+            _inspect_field_candidates(
+                tess=tess,
+                crop_src=crop_src,
+                parsed_rows=winner["parsed"],
+                line_tokens=winner["line_tokens"],
+                known_facilities=known_facilities,
+                known_medicines=known_medicines,
+                tmp_dir=tmp_dir,
+            )
+
+    diagnostics["tesseract_variant"] = winner["tag"]
+    diagnostics["tesseract_psm"] = winner["psm"]
+    diagnostics["ocr_mean_confidence"] = winner["mean_conf"]
+    diagnostics["ocr_consensus_count"] = sig_counts.get(winner["sig"], 1)
+    diagnostics["ocr_variants_evaluated"] = len(evaluated)
+    return winner["parsed"], winner["lines"]
 
 
 def _encode_bounded_jpeg(rgb_img: Image.Image) -> bytes:
@@ -738,12 +1089,21 @@ def extract_document_preview(
             )
         try:
             rgb_img, img_diag = _preprocess_register_image(content)
+            orig_rgb = _decode_original_rgb(content)
             diagnostics.update(img_diag)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid or unreadable image file: {exc}") from exc
 
         if mode in ("auto", "tesseract"):
-            t_rows, t_lines = _run_tesseract_ocr(rgb_img, diagnostics)
+            known_facilities = {f.facility_id for f in db.scalars(select(Facility)).all()}
+            known_medicines = {m.medicine_id for m in db.scalars(select(Medicine)).all()}
+            t_rows, t_lines = _run_tesseract_ocr(
+                rgb_img,
+                diagnostics,
+                orig_img=orig_rgb,
+                known_facilities=known_facilities,
+                known_medicines=known_medicines,
+            )
             raw_lines = t_lines
             if t_rows:
                 raw_rows = t_rows
@@ -757,6 +1117,7 @@ def extract_document_preview(
                 raw_rows=raw_rows,
                 extraction_method=extraction_method,
                 diagnostics=diagnostics,
+                strict_quality=True,
             )
             local_failed_validation = (pre_check["error_count"] > 0) or (pre_check["review_count"] > 0)
 
@@ -787,7 +1148,12 @@ def extract_document_preview(
         raise HTTPException(status_code=400, detail="Unsupported file format. Allowed: .csv, .xlsx, .pdf, .png, .jpg")
 
     res = _validate_structured_rows(
-        db, filename=filename, raw_rows=raw_rows, extraction_method=extraction_method, diagnostics=diagnostics
+        db,
+        filename=filename,
+        raw_rows=raw_rows,
+        extraction_method=extraction_method,
+        diagnostics=diagnostics,
+        strict_quality=True,
     )
     res["raw_lines_scanned"] = len(raw_lines)
     if res["manual_review_required"] and res["valid_count"] == 0 and res["error_count"] == 0:

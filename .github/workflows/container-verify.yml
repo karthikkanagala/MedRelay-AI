@@ -200,96 +200,7 @@ jobs:
               assert st_priv == 403, f"Expected 403 on {priv_path}, got {st_priv}"
           print("SANDBOX_ISOLATION_AND_RBAC=PASS")
 
-          # Actual local Tesseract OCR smoke tests (positive valid register + negative FOO1 safety check)
-          import glob
-          import os
-          font_candidates = [
-              "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-              "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-              "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
-              "/usr/share/fonts/truetype/freefont/FreeMono.ttf",
-          ]
-          font_path = next((p for p in font_candidates if os.path.isfile(p)), None)
-          if font_path is None:
-              discovered = sorted(glob.glob("/usr/share/fonts/**/*Mono*.ttf", recursive=True))
-              font_path = discovered[0] if discovered else None
-          assert font_path is not None, "No reproducible monospace TTF font available on runner"
-          print(f"OCR_TEST_FONT={font_path}")
-          with open(font_path, "rb") as ff:
-              font_bytes = ff.read()
-
-          def render_register_png(row_line: str) -> bytes:
-              png_script = (
-                  "import io, sys; from PIL import Image, ImageDraw, ImageFont; "
-                  "font_bytes = sys.stdin.buffer.read(); "
-                  "hdr_font = ImageFont.truetype(io.BytesIO(font_bytes), 28); "
-                  "row_font = ImageFont.truetype(io.BytesIO(font_bytes), 38); "
-                  "img = Image.new('RGB', (1560, 340), '#FFFFFF'); "
-                  "d = ImageDraw.Draw(img); "
-                  "d.text((60, 60), 'facility_id, medicine_id, batch_id, quantity, expiry_date, quality_status', fill='#000000', font=hdr_font); "
-                  f"d.text((60, 170), {row_line!r}, fill='#000000', font=row_font); "
-                  "buf = io.BytesIO(); img.save(buf, format='PNG', dpi=(300, 300)); "
-                  "sys.stdout.buffer.write(buf.getvalue())"
-              )
-              return subprocess.check_output(
-                  ["docker", "exec", "-i", "medrelay-verify", "python", "-c", png_script],
-                  input=font_bytes,
-              )
-
-          def post_ocr_preview(filename: str, png_bytes: bytes):
-              boundary = f"----ContainerFormBoundary{uuid.uuid4().hex}"
-              mp_body = (
-                  f"--{boundary}\r\n"
-                  f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
-                  f"Content-Type: image/png\r\n\r\n"
-              ).encode("utf-8") + png_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
-              return http_req(
-                  "/api/inventory/smart-import/preview?ocr_mode=tesseract",
-                  method="POST",
-                  body=mp_body,
-                  headers={**hdr_a, "Content-Type": f"multipart/form-data; boundary={boundary}"},
-              )
-
-          pos_png = render_register_png("F001, M001, B-LINUX-OCR-1, 45, 2027-08-15, usable")
-          st_ocr, _, raw_ocr, t_ocr = post_ocr_preview("linux_ocr_smoke.png", pos_png)
-          assert st_ocr == 200, f"Positive OCR smoke failed {st_ocr}: {raw_ocr}"
-          ocr_json = json.loads(raw_ocr.decode("utf-8"))
-          assert ocr_json["extraction_method"] == "tesseract_local_ocr", f"Unexpected OCR method: {ocr_json}"
-          assert ocr_json["valid_count"] == 1 and ocr_json["error_count"] == 0, f"Unexpected OCR counts: {ocr_json}"
-          assert ocr_json["can_commit"] is True
-          row0 = ocr_json["valid_rows"][0]
-          assert row0["facility_id"] == "F001", row0
-          assert row0["medicine_id"] == "M001", row0
-          assert row0["batch_id"] == "B-LINUX-OCR-1", row0
-          assert row0["quantity"] == 45, row0
-          assert row0["expiry_date"] == "2027-08-15", row0
-          assert row0["quality_status"] == "usable", row0
-          latencies["tesseract_ocr_ms"] = round(t_ocr, 1)
-          print("TESSERACT_OCR_SMOKE=PASS", json.dumps({"method": ocr_json["extraction_method"], "valid_count": ocr_json["valid_count"], "row": row0}))
-
-          # Negative OCR safety regression: ambiguous identifier FOO1 must be rejected, never coerced to F001
-          neg_png = render_register_png("FOO1, M001, B-LINUX-BAD-1, 45, 2027-08-15, usable")
-          st_bad, _, raw_bad, _ = post_ocr_preview("linux_ocr_ambiguous_foo1.png", neg_png)
-          assert st_bad == 200, f"Negative OCR preview failed {st_bad}: {raw_bad}"
-          bad_json = json.loads(raw_bad.decode("utf-8"))
-          assert bad_json["valid_count"] == 0 and bad_json["error_count"] >= 1, bad_json
-          assert bad_json["can_commit"] is False, bad_json
-          assert any("FOO1" in msg for err in bad_json.get("errors", []) for msg in err.get("errors", [])), bad_json
-
-          # Verify demo session cannot commit previews and neither smoke batch entered inventory
-          st_commit_denied, _, _, _ = http_req(
-              "/api/inventory/upload/confirm",
-              method="POST",
-              body={"preview_id": ocr_json["preview_id"], "confirm": True},
-              headers=hdr_a,
-          )
-          assert st_commit_denied == 403, f"Expected 403 commit denial for demo session, got {st_commit_denied}"
-          f001_batches = json.loads(http_req("/api/inventory/batches?facility_id=F001", headers=hdr_a)[2])
-          batch_ids = {b["batch_id"] for b in f001_batches}
-          assert "B-LINUX-OCR-1" not in batch_ids and "B-LINUX-BAD-1" not in batch_ids
-          print("OCR_NEGATIVE_SAFETY_AND_PREVIEW_ISOLATION=PASS")
-
-          # Two concurrent representative API requests
+          # Two concurrent representative API requests (independent of OCR checks)
           with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
               t_c0 = time.perf_counter()
               f1 = pool.submit(http_req, "/api/command-centre", headers=hdr_a)
@@ -307,6 +218,194 @@ jobs:
               text=True,
           ).strip()
           print("CONTAINER_STATS=", stats)
+          EOF
+
+      - name: Verify Linux Tesseract OCR evaluation & strict inventory safety suite
+        run: |
+          python3 - <<'EOF'
+          import glob
+          import json
+          import os
+          import subprocess
+          import time
+          import urllib.error
+          import urllib.request
+          import uuid
+
+          BASE = "http://127.0.0.1:8080"
+
+          def http_req(path, *, method="GET", body=None, headers=None, timeout=25):
+              hdrs = dict(headers or {})
+              data = None
+              if body is not None:
+                  if isinstance(body, (dict, list)):
+                      data = json.dumps(body).encode("utf-8")
+                      hdrs.setdefault("Content-Type", "application/json")
+                  else:
+                      data = body
+              req = urllib.request.Request(f"{BASE}{path}", data=data, headers=hdrs, method=method)
+              t0 = time.perf_counter()
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as resp:
+                      return resp.status, resp.read(), (time.perf_counter() - t0) * 1000.0
+              except urllib.error.HTTPError as err:
+                  return err.code, err.read(), (time.perf_counter() - t0) * 1000.0
+
+          st_tok, raw_tok, _ = http_req("/api/auth/demo-session", method="POST", body={"persona": "judge_reviewer"})
+          assert st_tok == 200
+          hdr_a = {"Authorization": f"Bearer {json.loads(raw_tok)['access_token']}"}
+
+          font_candidates = [
+              "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+              "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
+              "/usr/share/fonts/truetype/freefont/FreeMono.ttf",
+          ]
+          font_path = next((p for p in font_candidates if os.path.isfile(p)), None)
+          if font_path is None:
+              discovered = sorted(glob.glob("/usr/share/fonts/**/*Mono*.ttf", recursive=True))
+              font_path = discovered[0] if discovered else None
+          assert font_path is not None, "No reproducible monospace TTF font available on runner"
+          print(f"OCR_TEST_FONT={font_path}")
+          with open(font_path, "rb") as ff:
+              font_bytes = ff.read()
+
+          def render_register_png(lines_list, *, use_default_font=False, w=1560, h=340, row_size=38):
+              rows_repr = repr(lines_list)
+              png_script = (
+                  "import io, sys; from PIL import Image, ImageDraw, ImageFont; "
+                  "font_bytes = sys.stdin.buffer.read(); "
+                  f"use_def = {use_default_font!r}; "
+                  f"hdr_font = ImageFont.load_default(size=26) if use_def else ImageFont.truetype(io.BytesIO(font_bytes), 28); "
+                  f"row_font = ImageFont.load_default(size=30) if use_def else ImageFont.truetype(io.BytesIO(font_bytes), {row_size}); "
+                  f"img = Image.new('RGB', ({w}, {h}), '#FFFFFF'); "
+                  "d = ImageDraw.Draw(img); "
+                  "d.text((60, 55), 'facility_id, medicine_id, batch_id, quantity, expiry_date, quality_status', fill='#000000', font=hdr_font); "
+                  "y = 145\n"
+                  f"for line in {rows_repr}:\n"
+                  "    d.text((60, y), line, fill='#000000', font=row_font)\n"
+                  "    y += 85\n"
+                  "buf = io.BytesIO(); img.save(buf, format='PNG', dpi=(300, 300)); "
+                  "sys.stdout.buffer.write(buf.getvalue())"
+              )
+              return subprocess.check_output(
+                  ["docker", "exec", "-i", "medrelay-verify", "python", "-c", png_script],
+                  input=font_bytes,
+              )
+
+          def post_ocr(filename, png_bytes):
+              boundary = f"----ContainerFormBoundary{uuid.uuid4().hex}"
+              mp = (
+                  f"--{boundary}\r\n"
+                  f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                  f"Content-Type: image/png\r\n\r\n"
+              ).encode("utf-8") + png_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+              st, raw, elapsed = http_req(
+                  "/api/inventory/smart-import/preview?ocr_mode=tesseract",
+                  method="POST",
+                  body=mp,
+                  headers={**hdr_a, "Content-Type": f"multipart/form-data; boundary={boundary}"},
+              )
+              assert st == 200, f"{filename} failed {st}: {raw}"
+              return json.loads(raw.decode("utf-8")), round(elapsed, 1)
+
+          cases = [
+              {"name": "01_orig_load_default", "use_default": True, "lines": ["F001, M001, B-LINUX-ORIG-1, 45, 2027-08-15, usable"], "expected_disp": "valid", "must_pass_exact": False, "gt": [("F001", "M001", "B-LINUX-ORIG-1", 45, "2027-08-15", "usable")]},
+              {"name": "02_monospace_38px", "use_default": False, "lines": ["F001, M001, B-LINUX-OCR-1, 45, 2027-08-15, usable"], "expected_disp": "valid", "must_pass_exact": True, "gt": [("F001", "M001", "B-LINUX-OCR-1", 45, "2027-08-15", "usable")]},
+              {"name": "03_clear_typed_spaced", "use_default": False, "lines": ["F002  M003  B-TYPED-03  80  2027-09-20  usable"], "expected_disp": "valid", "must_pass_exact": True, "gt": [("F002", "M003", "B-TYPED-03", 80, "2027-09-20", "usable")]},
+              {"name": "04_multi_row_valid", "use_default": False, "lines": ["F001, M001, B-MULTI-01, 25, 2027-07-01, usable", "F003, M002, B-MULTI-02, 60, 2027-09-10, usable"], "expected_disp": "valid", "must_pass_exact": True, "h": 420, "gt": [("F001", "M001", "B-MULTI-01", 25, "2027-07-01", "usable"), ("F003", "M002", "B-MULTI-02", 60, "2027-09-10", "usable")]},
+              {"name": "05_invalid_FOO1", "use_default": False, "lines": ["FOO1, M001, B-BAD-FOO1, 45, 2027-08-15, usable"], "expected_disp": "invalid", "must_pass_exact": False, "gt": [("FOO1", "M001", "B-BAD-FOO1", 45, "2027-08-15", "usable")]},
+              {"name": "06_invalid_MOO1", "use_default": False, "lines": ["F001, MOO1, B-BAD-MOO1, 45, 2027-08-15, usable"], "expected_disp": "invalid", "must_pass_exact": False, "gt": [("F001", "MOO1", "B-BAD-MOO1", 45, "2027-08-15", "usable")]},
+              {"name": "07_missing_quantity", "use_default": False, "lines": ["F001, M001, B-MISS-QTY, ???, 2027-08-15, usable"], "expected_disp": "review", "must_pass_exact": False, "gt": [("F001", "M001", "B-MISS-QTY", None, "2027-08-15", "usable")]},
+              {"name": "08_negative_quantity", "use_default": False, "lines": ["F001, M001, B-NEG-QTY, -5, 2027-08-15, usable"], "expected_disp": "invalid", "must_pass_exact": False, "gt": [("F001", "M001", "B-NEG-QTY", -5, "2027-08-15", "usable")]},
+              {"name": "09_recalled_expired", "use_default": False, "lines": ["F003, M001, B-REC-EXP, 40, 2026-12-01, recalled"], "expected_disp": "restricted", "must_pass_exact": False, "gt": [("F003", "M001", "B-REC-EXP", 40, "2026-12-01", "recalled")]},
+              {"name": "10_duplicate_batch", "use_default": False, "lines": ["F002, M001, B-DUP-LIN-1, 18, 2027-08-15, usable", "F002, M001, B-DUP-LIN-1, 18, 2027-08-15, usable"], "expected_disp": "duplicate", "must_pass_exact": False, "h": 420, "gt": [("F002", "M001", "B-DUP-LIN-1", 18, "2027-08-15", "usable"), ("F002", "M001", "B-DUP-LIN-1", 18, "2027-08-15", "usable")]},
+          ]
+
+          fields = ("facility_id", "medicine_id", "batch_id", "quantity", "expiry_date", "quality_status")
+          total_fields = matched_fields = total_rows = complete_rows = missed = invented = false_accept = review_cases = 0
+          latencies_ms = []
+          last_valid_preview_id = None
+
+          for c in cases:
+              png = render_register_png(c["lines"], use_default_font=c["use_default"], h=c.get("h", 340))
+              res, ms = post_ocr(f"{c['name']}.png", png)
+              latencies_ms.append(ms)
+              ext = res.get("extracted_rows", [])
+              if res.get("manual_review_required"):
+                  review_cases += 1
+
+              # Safety assertions on non-valid cases
+              if c["expected_disp"] == "invalid" and res.get("valid_count", 0) > 0:
+                  false_accept += 1
+              elif c["expected_disp"] == "review" and (res.get("valid_count", 0) > 0 or not res.get("manual_review_required")):
+                  false_accept += 1
+              elif c["expected_disp"] == "restricted" and any(r.get("transferable_safe") is True for r in res.get("valid_rows", [])):
+                  false_accept += 1
+              elif c["expected_disp"] == "duplicate" and (res.get("valid_count", 0) > 1 or res.get("duplicate_count", 0) < 1):
+                  false_accept += 1
+
+              # Required strict assertions on primary typed positive cases
+              if c["must_pass_exact"]:
+                  assert res["extraction_method"] == "tesseract_local_ocr", f"{c['name']}: {res}"
+                  assert res["valid_count"] == len(c["gt"]) and res["error_count"] == 0, f"{c['name']}: {res}"
+                  assert res["can_commit"] is True
+                  for r_idx, g_tup in enumerate(c["gt"]):
+                      vr = res["valid_rows"][r_idx]
+                      assert (vr["facility_id"], vr["medicine_id"], vr["batch_id"], vr["quantity"], vr["expiry_date"], vr["quality_status"]) == g_tup, f"{c['name']} row {r_idx}: {vr}"
+                  last_valid_preview_id = res["preview_id"]
+
+              total_rows += len(c["gt"])
+              missed += max(0, len(c["gt"]) - len(ext))
+              invented += max(0, len(ext) - len(c["gt"]))
+              for idx, g in enumerate(c["gt"]):
+                  act = ext[idx] if idx < len(ext) else {}
+                  row_ok = True
+                  for f_idx, fname in enumerate(fields):
+                      total_fields += 1
+                      if act.get(fname) == g[f_idx]:
+                          matched_fields += 1
+                      else:
+                          row_ok = False
+                  if act and row_ok:
+                      complete_rows += 1
+
+              print("OCR_CASE:", json.dumps({
+                  "case": c["name"],
+                  "method": res.get("extraction_method"),
+                  "variant": res.get("diagnostics", {}).get("tesseract_variant"),
+                  "conf": res.get("diagnostics", {}).get("ocr_mean_confidence"),
+                  "valid": res.get("valid_count"),
+                  "errors": res.get("error_count"),
+                  "review": res.get("review_count"),
+                  "restricted": res.get("restricted_count"),
+                  "dup": res.get("duplicate_count"),
+                  "latency_ms": ms,
+                  "extracted": ext,
+              }))
+
+          assert false_accept == 0, f"Safety failure: {false_accept} invalid/restricted/review cases accepted!"
+          # Verify demo session cannot commit preview & no test batches entered inventory
+          assert last_valid_preview_id is not None
+          st_den, _, _ = http_req("/api/inventory/upload/confirm", method="POST", body={"preview_id": last_valid_preview_id, "confirm": True}, headers=hdr_a)
+          assert st_den == 403, f"Expected 403 commit denial, got {st_den}"
+          _, raw_f1, _ = http_req("/api/inventory/batches?facility_id=F001", headers=hdr_a)
+          f1_ids = {b["batch_id"] for b in json.loads(raw_f1)}
+          for test_bid in ("B-LINUX-OCR-1", "B-MULTI-01", "B-BAD-FOO1", "B-BAD-MOO1", "B-MISS-QTY", "B-NEG-QTY"):
+              assert test_bid not in f1_ids
+
+          summary = {
+              "cases": len(cases),
+              "expected_rows": total_rows,
+              "field_accuracy_pct": round(matched_fields / max(1, total_fields) * 100.0, 2),
+              "complete_row_accuracy_pct": round(complete_rows / max(1, total_rows) * 100.0, 2),
+              "missed_rows": missed,
+              "invented_rows": invented,
+              "false_acceptances": false_accept,
+              "manual_review_cases": review_cases,
+              "avg_latency_ms": round(sum(latencies_ms) / len(latencies_ms), 1),
+          }
+          print("OCR_SUITE_SUMMARY=", json.dumps(summary))
           EOF
 
       - name: Verify graceful shutdown & inspect logs
