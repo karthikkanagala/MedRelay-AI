@@ -615,6 +615,12 @@ def test_ocr_multivariant_tsv_field_inspection_and_strict_quality(trace_env, mon
             db, filename="foo1.png", raw_rows=foo_rows, extraction_method="tesseract_local_ocr", strict_quality=True
         )
         assert foo_val["valid_count"] == 0 and foo_val["can_commit"] is False
+        ambiguous = dict(tsv_rows[0], human_verification_required=True)
+        flagged = inventory_quality._validate_structured_rows(
+            db, filename="conflict.png", raw_rows=[ambiguous], extraction_method="tesseract_local_ocr", strict_quality=True
+        )
+        assert flagged["review_count"] == 1 and flagged["valid_rows"] == []
+        assert not flagged["can_commit"]
 
         noq_rows = inventory_quality._parse_text_lines_to_rows(["F001 M001 B-NOQ-1 25 2027-08-15"])
         assert noq_rows[0]["quality_status"] is None

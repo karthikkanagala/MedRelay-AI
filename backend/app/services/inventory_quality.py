@@ -116,6 +116,8 @@ def _validate_structured_rows(
         row_errs: List[str] = []
         needs_review = bool(row.get("human_verification_required"))
         is_duplicate = False
+        if needs_review:
+            row_errs.append("Uncertain OCR reading — human verification required")
 
         if not qual_str:
             if strict_quality:
@@ -481,6 +483,8 @@ def _find_tesseract_binary() -> Optional[str]:
 def _preprocess_register_image(content: bytes) -> Tuple[Image.Image, Dict[str, Any]]:
     """Apply lightweight EXIF transpose, bounded resize, illumination correction, and blur scoring."""
     with Image.open(io.BytesIO(content)) as raw:
+        if raw.width * raw.height > Image.MAX_IMAGE_PIXELS:
+            raise ValueError("Register exceeds image pixel limit")
         oriented = ImageOps.exif_transpose(raw).convert("RGB")
 
     orig_w, orig_h = oriented.size
@@ -683,13 +687,14 @@ def _run_tesseract_tsv(
     psm: str,
     *,
     whitelist: Optional[str] = None,
+    language: str = "eng",
     timeout: float = 4.0,
 ) -> Tuple[List[str], List[List[Dict[str, Any]]], float]:
     """Execute Tesseract once with TSV output to capture reconstructed lines, word boxes, and confidences."""
-    cmd = [tess, str(img_path), "stdout", "--psm", psm, "-c", "load_system_dawg=0", "-c", "load_freq_dawg=0"]
+    cmd = [tess, str(img_path), "stdout", "-l", language, "--psm", psm, "-c", "load_system_dawg=0", "-c", "load_freq_dawg=0"]
     if whitelist:
         cmd.extend(["-c", f"tessedit_char_whitelist={whitelist}"])
-    cmd.append("tsv")
+    cmd.extend(["-c", "tessedit_create_tsv=1"])
     try:
         proc = subprocess.run(
             cmd,
@@ -706,7 +711,7 @@ def _run_tesseract_tsv(
 
     grouped: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
     confs: List[float] = []
-    reader = csv.DictReader(io.StringIO(proc.stdout), delimiter="\t")
+    reader = csv.DictReader(io.StringIO(proc.stdout), delimiter="\t", quoting=csv.QUOTE_NONE)
     for row in reader:
         if row.get("level") != "5":
             continue
@@ -751,6 +756,70 @@ def _suggest_id_candidate(raw_id: str, valid_ids: Optional[set[str]]) -> Optiona
     return None
 
 
+def _printed_glyphs(image: Image.Image, token: Dict[str, Any]) -> List[bytes]:
+    """Return exact monochrome ink masks only for separated, individually countable glyphs."""
+    x, y, w, h = token["bbox"]
+    if not 0 < w * h <= 100_000 or len(token["text"]) > 64:
+        return []
+    ink = np.asarray(image.crop((x, y, x + w, y + h))) < 128
+    edges = np.flatnonzero(np.diff(ink.any(axis=0), prepend=False, append=False))
+    if len(edges) != 2 * len(token["text"]):
+        return []
+    masks = []
+    for left, right in edges.reshape(-1, 2):
+        glyph = ink[:, left:right]
+        occupied = np.flatnonzero(glyph.any(axis=1))
+        glyph = glyph[occupied[0]:occupied[-1] + 1]
+        masks.append(glyph.shape[1].to_bytes(4, "big") + glyph.tobytes())
+    return masks
+
+
+def _corroborate_printed_row(
+    row: Dict[str, Any], tokens: List[Dict[str, Any]], english_lines: List[List[Dict[str, Any]]], gray: Image.Image
+) -> None:
+    """Use the native unrestricted read as a cross-check on an upright typed row."""
+    fields = ("facility_id", "medicine_id", "batch_id", "quantity", "expiry_date", "quality_status")
+    if len(tokens) != len(fields):
+        row["human_verification_required"] = True
+        return
+    _, y, _, h = tokens[0]["bbox"]
+    matches = []
+    for line in english_lines:
+        _, top, _, height = line[0]["bbox"]
+        if len(line) == len(fields) and top <= y + h / 2 <= top + height:
+            matches.append(line)
+    if len(matches) != 1:
+        row["human_verification_required"] = True
+        return
+    native = matches[0]
+    texts = [t["text"].strip(",;|") for t in tokens]
+    original = [t["text"].strip(",;|") for t in native]
+    # Only the independently agreed date can supply labeled examples of printed digits.
+    reference: Dict[str, set[bytes]] = {}
+    if texts[4] == original[4] == row.get("expiry_date"):
+        for c, mask in zip(tokens[4]["text"], _printed_glyphs(gray, tokens[4]), strict=False):
+            if c.isdigit():
+                reference.setdefault(c, set()).add(mask)
+    for idx, field in enumerate(fields):
+        value, raw = texts[idx], original[idx]
+        if value == raw:
+            continue
+        if idx < 2 and re.fullmatch(r"[FM][0-9]{3}", value) and value[0] == raw[:1].upper():
+            # Agreement on the ends leaves only the differing printed characters to verify.
+            # A touching glyph, another font, or the letter O cannot pass an exact mask check.
+            start = len(os.path.commonprefix([value, raw]))
+            end = len(value) - len(os.path.commonprefix([value[start:][::-1], raw[start:][::-1]]))
+            masks = _printed_glyphs(gray, tokens[idx])
+            if masks and start < end and all(masks[i] in reference.get(value[i], ()) for i in range(start, end)):
+                continue
+        row["human_verification_required"] = True
+        row.setdefault("suggested_candidates", {})[field] = {
+            "raw_ocr": raw, "possible_candidate": value, "status": "Human verification required"
+        }
+        # Keep original identifiers visible and leave disputed quantities, dates and states unresolved.
+        row[field] = raw if field in {"facility_id", "medicine_id", "batch_id"} else None
+
+
 def _inspect_field_candidates(
     *,
     tess: str,
@@ -760,27 +829,22 @@ def _inspect_field_candidates(
     known_facilities: Optional[set[str]],
     known_medicines: Optional[set[str]],
     tmp_dir: Path,
+    deadline: Optional[float] = None,
 ) -> None:
     """Run bounded cropped field checks for unknown or low-confidence identifiers without mutating raw OCR values."""
     crop_path = tmp_dir / "field_crop.png"
-    for r in parsed_rows:
+    # Match parsed rows in their original line order, including repeated facility IDs.
+    data_lines = (line for line in line_tokens if _parse_text_lines_to_rows([" ".join(t["text"] for t in line)]))
+    for r, row_toks in zip(parsed_rows, data_lines, strict=False):
         fid = str(r.get("facility_id") or "").upper()
         mid = str(r.get("medicine_id") or "").upper()
-        suggestions: Dict[str, Any] = {}
-
-        # Locate matching line tokens carrying bbox & confidence
-        row_toks: List[Dict[str, Any]] = []
-        for toks in line_tokens:
-            joined = " ".join(t["text"] for t in toks).upper()
-            if fid and fid in joined:
-                row_toks = toks
-                break
+        suggestions = r.get("suggested_candidates", {}).copy()
 
         for field_name, raw_val, known_set, whitelist in (
             ("facility_id", fid, known_facilities, "F0123456789"),
             ("medicine_id", mid, known_medicines, "M0123456789"),
         ):
-            if not raw_val:
+            if not raw_val or field_name in suggestions:
                 continue
             tok = next((t for t in row_toks if raw_val in t["text"].upper()), None)
             tok_conf = tok["conf"] if tok else -1.0
@@ -790,7 +854,10 @@ def _inspect_field_candidates(
                 continue
 
             crop_reading = ""
-            if tok and tok["bbox"][2] > 0 and tok["bbox"][3] > 0:
+            remaining = 2.0 if deadline is None else min(2.0, deadline - time.perf_counter())
+            if remaining <= 0:
+                r["human_verification_required"] = True
+            elif tok and tok["bbox"][2] > 0 and tok["bbox"][3] > 0:
                 x, y, bw, bh = tok["bbox"]
                 pad = 12
                 box = (
@@ -808,7 +875,7 @@ def _inspect_field_candidates(
                     )
                 crop_img.save(crop_path, "PNG", dpi=(300, 300))
                 psm_field = "8" if crop_img.width < 220 else "7"
-                c_lines, _, _ = _run_tesseract_tsv(tess, crop_path, psm_field, whitelist=whitelist, timeout=2.0)
+                c_lines, _, _ = _run_tesseract_tsv(tess, crop_path, psm_field, whitelist=whitelist, timeout=remaining)
                 if c_lines:
                     crop_reading = re.sub(r"[^A-Z0-9]", "", c_lines[0].upper())
 
@@ -868,6 +935,8 @@ def _run_tesseract_ocr(
 
     candidates: List[Tuple[str, Image.Image, str, bool]] = [
         ("orig_gray_psm6", orig_gray, "6", True),
+        ("orig_latin_psm6", orig_gray, "6", True),
+        ("orig_latin_psm4", orig_gray, "4", True),
         ("orig_gray_psm4", orig_gray, "4", True),
         ("orig_otsu_psm6", orig_otsu, "6", True),
         ("orig_gray_psm11", orig_gray, "11", False),
@@ -882,8 +951,9 @@ def _run_tesseract_ocr(
     ]
 
     evaluated: List[Dict[str, Any]] = []
-    sig_counts: Dict[Tuple[Tuple[str, str, str, str], ...], int] = {}
+    sig_counts: Dict[Tuple[Tuple[str, ...], ...], int] = {}
     best_lines_fallback: List[str] = []
+    english_tokens = []
     started = time.perf_counter()
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -905,7 +975,14 @@ def _run_tesseract_ocr(
                     break
 
             variant.save(tmp_path, "PNG", dpi=(300, 300))
-            lines, line_tokens, mean_conf = _run_tesseract_tsv(tess, tmp_path, psm, timeout=4.0)
+            language = "Latin" if tag.startswith("orig_latin") else "eng"
+            remaining = started + 12.0 - time.perf_counter()
+            if remaining <= 0:
+                break
+            lines, line_tokens, mean_conf = _run_tesseract_tsv(tess, tmp_path, psm, language=language, timeout=min(4.0, remaining))
+            if idx == 0:
+                english_tokens = line_tokens
+                diagnostics["native_ocr_lines"] = lines[:50]
             if not lines:
                 continue
             if not best_lines_fallback:
@@ -920,7 +997,9 @@ def _run_tesseract_ocr(
                     str(r.get("facility_id") or ""),
                     str(r.get("medicine_id") or ""),
                     str(r.get("batch_id") or ""),
+                    str(r.get("quantity") or ""),
                     str(r.get("expiry_date") or ""),
+                    str(r.get("quality_status") or ""),
                 )
                 for r in parsed
             )
@@ -955,28 +1034,22 @@ def _run_tesseract_ocr(
         if not evaluated:
             return [], best_lines_fallback
 
-        winner = max(
-            evaluated,
-            key=lambda e: _row_quality_score(
-                e["parsed"],
-                known_facilities=known_facilities,
-                known_medicines=known_medicines,
-                mean_conf=e["mean_conf"],
-                consensus_hits=sig_counts.get(e["sig"], 1),
-            ),
+        # A legible Latin-script register must repeat across both layout modes.
+        # On fallback paths rank actual repeated readings ahead of schema/ledger matches.
+        latin = [e for e in evaluated if e["tag"].startswith("orig_latin")]
+        pool = latin if len(latin) == 2 and latin[0]["sig"] == latin[1]["sig"] else evaluated
+        winner = max(pool, key=lambda e: (len(e["parsed"]), sig_counts[e["sig"]], e["mean_conf"], e["base_score"]))
+        winner_lines = [line for line in winner["line_tokens"] if _parse_text_lines_to_rows([" ".join(t["text"] for t in line)])]
+        for row, tokens in zip(winner["parsed"], winner_lines, strict=True):
+            if sig_counts[winner["sig"]] < 2 or not winner["tag"].startswith("orig_"):
+                row["human_verification_required"] = True
+            else:
+                _corroborate_printed_row(row, tokens, english_tokens, orig_gray)
+        _inspect_field_candidates(
+            tess=tess, crop_src=winner["variant_img"], parsed_rows=winner["parsed"],
+            line_tokens=winner["line_tokens"], known_facilities=known_facilities,
+            known_medicines=known_medicines, tmp_dir=tmp_dir, deadline=started + 12.0,
         )
-        # Only inspect crops on upright unrotated winners where pixel coordinates match `orig_gray`
-        crop_src = winner["variant_img"] if winner["tag"].startswith("orig_") else orig_gray
-        if not any(rot in winner["tag"] for rot in ("cw", "ccw", "180")):
-            _inspect_field_candidates(
-                tess=tess,
-                crop_src=crop_src,
-                parsed_rows=winner["parsed"],
-                line_tokens=winner["line_tokens"],
-                known_facilities=known_facilities,
-                known_medicines=known_medicines,
-                tmp_dir=tmp_dir,
-            )
 
     diagnostics["tesseract_variant"] = winner["tag"]
     diagnostics["tesseract_psm"] = winner["psm"]

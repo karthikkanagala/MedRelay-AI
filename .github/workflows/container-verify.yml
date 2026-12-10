@@ -17,6 +17,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build production Docker image
+        id: build
         run: |
           t0=$(date +%s%3N)
           docker build -t medrelay-ai:verify .
@@ -30,11 +31,13 @@ jobs:
           docker images medrelay-ai:verify
 
       - name: Verify image contents, non-root user, Tesseract, artifacts & zero baked secrets
+        id: image
         run: |
           # Verify no runtime secrets or .env files are baked into image layers
-          docker image inspect medrelay-ai:verify --format '{{range .Config.Env}}{{println .}}{{end}}' | python3 - <<'EOF'
-          import re, sys
-          data = sys.stdin.read()
+          python3 - <<'EOF'
+          import json, re, subprocess
+          env = subprocess.check_output(["docker", "image", "inspect", "medrelay-ai:verify", "--format", "{{json .Config.Env}}"], text=True)
+          data = "\n".join(json.loads(env))
           assert "MEDRELAY_JWT_SECRET=" not in data, "JWT secret found in image env"
           assert not re.search(r"MEDRELAY_GEMINI_API_KEY=\S+", data), "Non-empty Gemini key in image env"
           assert not re.search(r"(AIza[0-9A-Za-z\-_]{10,}|AQ\.[0-9A-Za-z\-_]{16,})", data), "API key pattern in image env"
@@ -68,6 +71,7 @@ jobs:
           echo "MISSING_JWT_REJECTED=PASS"
 
       - name: Start container (1 CPU, 1 GiB RAM, port 8080, temp JWT, Gemini off) & verify runtime
+        id: runtime
         run: |
           TEMP_JWT=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')
           echo "::add-mask::${TEMP_JWT}"
@@ -221,6 +225,7 @@ jobs:
           EOF
 
       - name: Verify Linux Tesseract OCR evaluation & strict inventory safety suite
+        id: ocr
         run: |
           python3 - <<'EOF'
           import glob
@@ -326,6 +331,9 @@ jobs:
           total_fields = matched_fields = total_rows = complete_rows = missed = invented = false_accept = review_cases = 0
           latencies_ms = []
           last_valid_preview_id = None
+          failures = []
+          per_field = dict.fromkeys(fields, 0)
+          bad_accepted_rows = 0
 
           for c in cases:
               png = render_register_png(c["lines"], use_default_font=c["use_default"], h=c.get("h", 340))
@@ -347,13 +355,22 @@ jobs:
 
               # Required strict assertions on primary typed positive cases
               if c["must_pass_exact"]:
-                  assert res["extraction_method"] == "tesseract_local_ocr", f"{c['name']}: {res}"
-                  assert res["valid_count"] == len(c["gt"]) and res["error_count"] == 0, f"{c['name']}: {res}"
-                  assert res["can_commit"] is True
-                  for r_idx, g_tup in enumerate(c["gt"]):
-                      vr = res["valid_rows"][r_idx]
-                      assert (vr["facility_id"], vr["medicine_id"], vr["batch_id"], vr["quantity"], vr["expiry_date"], vr["quality_status"]) == g_tup, f"{c['name']} row {r_idx}: {vr}"
-                  last_valid_preview_id = res["preview_id"]
+                  valid = [tuple(vr[f] for f in fields) for vr in res["valid_rows"]]
+                  if (res["extraction_method"] != "tesseract_local_ocr" or res["valid_count"] != len(c["gt"])
+                      or res["error_count"] != 0 or res["can_commit"] is not True or valid != c["gt"]):
+                      failures.append(c["name"])
+                  else:
+                      last_valid_preview_id = res["preview_id"]
+
+              allowed = list(c["gt"]) if c["expected_disp"] in {"valid", "restricted", "duplicate"} else []
+              if c["expected_disp"] == "duplicate":
+                  allowed = list(dict.fromkeys(allowed))
+              for row in res["valid_rows"]:
+                  values = tuple(row[f] for f in fields)
+                  if values not in allowed or (c["expected_disp"] == "restricted" and row["transferable_safe"]):
+                      bad_accepted_rows += 1
+                  else:
+                      allowed.remove(values)
 
               total_rows += len(c["gt"])
               missed += max(0, len(c["gt"]) - len(ext))
@@ -363,8 +380,9 @@ jobs:
                   row_ok = True
                   for f_idx, fname in enumerate(fields):
                       total_fields += 1
-                      if act.get(fname) == g[f_idx]:
+                      if act and act.get(fname) == g[f_idx]:
                           matched_fields += 1
+                          per_field[fname] += 1
                       else:
                           row_ok = False
                   if act and row_ok:
@@ -384,16 +402,6 @@ jobs:
                   "extracted": ext,
               }))
 
-          assert false_accept == 0, f"Safety failure: {false_accept} invalid/restricted/review cases accepted!"
-          # Verify demo session cannot commit preview & no test batches entered inventory
-          assert last_valid_preview_id is not None
-          st_den, _, _ = http_req("/api/inventory/upload/confirm", method="POST", body={"preview_id": last_valid_preview_id, "confirm": True}, headers=hdr_a)
-          assert st_den == 403, f"Expected 403 commit denial, got {st_den}"
-          _, raw_f1, _ = http_req("/api/inventory/batches?facility_id=F001", headers=hdr_a)
-          f1_ids = {b["batch_id"] for b in json.loads(raw_f1)}
-          for test_bid in ("B-LINUX-OCR-1", "B-MULTI-01", "B-BAD-FOO1", "B-BAD-MOO1", "B-MISS-QTY", "B-NEG-QTY"):
-              assert test_bid not in f1_ids
-
           summary = {
               "cases": len(cases),
               "expected_rows": total_rows,
@@ -402,13 +410,48 @@ jobs:
               "missed_rows": missed,
               "invented_rows": invented,
               "false_acceptances": false_accept,
+              "invalid_accepted_rows": bad_accepted_rows,
+              "per_field_matches": per_field,
+              "required_positive_failures": failures,
               "manual_review_cases": review_cases,
               "avg_latency_ms": round(sum(latencies_ms) / len(latencies_ms), 1),
           }
           print("OCR_SUITE_SUMMARY=", json.dumps(summary))
+          # Recreate both historical PNG layouts exactly, in addition to the ten suite cases.
+          for tag, size, origin, font_size in [
+              ("original_default", (1100, 220), ((30, 35), (30, 105)), None),
+              ("original_monospace", (1560, 340), ((60, 60), (60, 170)), 38),
+          ]:
+              code = f"""
+          import io,sys
+          from PIL import Image,ImageDraw,ImageFont
+          data = sys.stdin.buffer.read()
+          img = Image.new('RGB', {size!r}, 'white')
+          draw = ImageDraw.Draw(img)
+          font = lambda n: ImageFont.truetype(io.BytesIO(data), n) if {bool(font_size)!r} else ImageFont.load_default(size=30)
+          draw.text({origin[0]!r}, 'facility_id, medicine_id, batch_id, quantity, expiry_date, quality_status', fill='black', font=font(28))
+          draw.text({origin[1]!r}, {cases[1]['lines'][0]!r}, fill='black', font=font(38))
+          img.save(sys.stdout.buffer, format='PNG', **({{"dpi": (300,300)}} if {bool(font_size)!r} else {{}}))
+          """
+              png = subprocess.check_output(["docker","exec","-i","medrelay-verify","python","-c",code], input=font_bytes)
+              res, ms = post_ocr(tag + ".png", png)
+              exact = [tuple(r[f] for f in fields) for r in res["extracted_rows"]] == cases[1]["gt"]
+              print("OCR_HISTORICAL=", json.dumps({"case":tag,"exact":exact,"valid":res["valid_count"],
+                    "review":res["manual_review_required"],"ms":ms,"rows":res["extracted_rows"]}))
+              if res["valid_count"] and not exact:
+                  failures.append(tag)
+          assert last_valid_preview_id is not None, "No exact positive preview"
+          st_den, _, _ = http_req("/api/inventory/upload/confirm", method="POST", body={"preview_id": last_valid_preview_id, "confirm": True}, headers=hdr_a)
+          assert st_den == 403, f"Expected 403 commit denial, got {st_den}"
+          for facility in ("F001", "F002", "F003"):
+              st, raw, _ = http_req("/api/inventory/batches?facility_id=" + facility, headers=hdr_a)
+              assert st == 200
+              assert not ({r["batch_id"] for r in json.loads(raw)} & {r[2] for case in cases for r in case["gt"]})
+          assert not failures and false_accept == 0 and bad_accepted_rows == 0, (failures, false_accept, bad_accepted_rows)
           EOF
 
       - name: Verify graceful shutdown & inspect logs
+        id: shutdown
         if: always()
         run: |
           if docker ps -a --format '{{.Names}}' | grep -qx 'medrelay-verify'; then
@@ -422,6 +465,12 @@ jobs:
             test "${oom_killed}" = "false"
             test "${exit_code}" = "0"
           fi
+
+      - name: Report independent verification outcomes
+        if: always()
+        run: |
+          echo "Production runtime (build, image, API smoke, stop): ${{ steps.build.outcome }}, ${{ steps.image.outcome }}, ${{ steps.runtime.outcome }}, ${{ steps.shutdown.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Linux OCR accuracy and inventory safety: ${{ steps.ocr.outcome }}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cleanup local container & test image
         if: always()

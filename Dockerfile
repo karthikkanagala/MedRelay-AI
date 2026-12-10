@@ -28,7 +28,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # System OpenMP runtime required by XGBoost, lightweight Tesseract OCR for offline SmartImport, and TLS roots
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends libgomp1 tesseract-ocr ca-certificates && \
+    apt-get install -y --no-install-recommends libgomp1 tesseract-ocr tesseract-ocr-script-latn ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
