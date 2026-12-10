@@ -27,6 +27,7 @@ ignore = [
 "backend/app/services/seed_loader.py" = ["S603", "S607"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["backend/tests"]
 filterwarnings = [
     "ignore::DeprecationWarning:google.*",

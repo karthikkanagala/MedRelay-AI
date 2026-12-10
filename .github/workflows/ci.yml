@@ -61,5 +61,5 @@ jobs:
 
       - name: Run backend test suite & project evaluation
         run: |
-          pytest -v backend/tests/
+          python -m pytest -v backend/tests/
           python scripts/evaluate_project.py
