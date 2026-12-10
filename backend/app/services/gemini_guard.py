@@ -27,6 +27,26 @@ class GeminiRateLimitError(GeminiGuardError):
     """Raised when Gemini returns HTTP 429 / RESOURCE_EXHAUSTED."""
 
 
+def _resolve_genai_api_error() -> type[Exception]:
+    try:
+        from google.genai.errors import APIError
+
+        return APIError
+    except ImportError:  # pragma: no cover - defensive fallback if SDK layout shifts
+        return GeminiGuardError
+
+
+_GEMINI_CALL_ERRORS: tuple[type[Exception], ...] = (
+    GeminiGuardError,
+    _resolve_genai_api_error(),
+    OSError,
+    TimeoutError,
+    ValueError,
+    RuntimeError,
+    ConnectionError,
+)
+
+
 def redact_gemini_secrets(text: str) -> str:
     """Scrub API-key-like strings from error messages before logging or surfacing."""
     cleaned = _API_KEY_PATTERN.sub("[REDACTED_GEMINI_KEY]", str(text))
@@ -195,7 +215,7 @@ def create_guarded_interaction(
     gen_cfg = dict(interaction_kwargs.pop("generation_config", None) or {})
     gen_cfg.setdefault("max_output_tokens", min(1024, int(settings.gemini_max_output_tokens)))
 
-    client = build_gemini_client()
+    client: Any = build_gemini_client()
     last_exc: Optional[Exception] = None
 
     for attempt in range(max_attempts):
@@ -211,7 +231,7 @@ def create_guarded_interaction(
             )
             gemini_budget.record_success((time.perf_counter() - started) * 1000.0)
             return response
-        except Exception as exc:
+        except _GEMINI_CALL_ERRORS as exc:
             is_429 = _is_http_429(exc)
             gemini_budget.record_failure(exc, is_429=is_429)
             last_exc = exc

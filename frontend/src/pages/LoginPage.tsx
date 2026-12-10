@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Lock, ShieldCheck, Sparkles, UserCheck } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { isAbortError } from "../api/client";
 
 export const LoginPage: React.FC = () => {
   const { login, enterDemoSession } = useAuth();
@@ -19,19 +20,24 @@ export const LoginPage: React.FC = () => {
     if (sessionStorage.getItem("medrelay_demo_enabled") !== null) {
       return;
     }
-    let active = true;
+    const controller = new AbortController();
     const base = import.meta.env.VITE_API_BASE_URL || "";
-    fetch(`${base}/api/health`)
+    fetch(`${base}/api/health`, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (active && data && typeof data.demo_mode_enabled === "boolean") {
+        if (!controller.signal.aborted && data && typeof data.demo_mode_enabled === "boolean") {
           sessionStorage.setItem("medrelay_demo_enabled", String(data.demo_mode_enabled));
           setDemoEnabled(data.demo_mode_enabled);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!isAbortError(err)) {
+          // Non-fatal health probe failure preserves default demo availability toggle
+          setDemoEnabled(false);
+        }
+      });
     return () => {
-      active = false;
+      controller.abort();
     };
   }, []);
 
@@ -97,7 +103,7 @@ export const LoginPage: React.FC = () => {
 
         <div className="p-8">
           <h3 className="text-xl font-bold text-slate-900 dark:text-white">Sign in to Command Centre</h3>
-          <p className="text-xs text-slate-500 mt-1 mb-5">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-5">
             Simulation Date: <span className="font-semibold text-slate-700 dark:text-slate-300">08/12/2026 IST</span>
           </p>
 
@@ -127,7 +133,7 @@ export const LoginPage: React.FC = () => {
           )}
 
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
               Authorized Operator Sign-In
             </p>
             <form onSubmit={handleSubmit} className="space-y-3.5">

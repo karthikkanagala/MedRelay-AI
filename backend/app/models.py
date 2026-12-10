@@ -374,6 +374,14 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
+    @property
+    def demo_session_id(self) -> Optional[str]:
+        return getattr(self, "_demo_session_id", None)
+
+    @demo_session_id.setter
+    def demo_session_id(self, value: Optional[str]) -> None:
+        object.__setattr__(self, "_demo_session_id", value)
+
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"

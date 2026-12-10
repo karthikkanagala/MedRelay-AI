@@ -29,7 +29,7 @@ MedRelay AI is an offline-first healthcare supply chain intelligence platform th
 ```text
 React 18 + TypeScript + Vite + Tailwind (Dark/Light, EN/TE/HI, Recharts, React Flow, IndexedDB)
                                    │ HTTP/JSON + JWT Bearer (/api/*)
-FastAPI Modular Monolith (backend/app/main.py + domain services + OR-Tools + XGBoost + pypdf + fpdf2)
+FastAPI Modular Monolith (backend/app/main.py + routers/ + schemas/ + modular domain services)
                                    │ SQLAlchemy 2.0 (WAL + FK + Check Constraints)
 SQLite Database (artifacts/medrelay.db — 21 normalized tables)
 ```
@@ -77,12 +77,15 @@ Set `MEDRELAY_GEMINI_API_KEY` (and optional `MEDRELAY_GEMINI_MODEL=gemini-3.5-fl
 Command suite:
 ```powershell
 .\.venv\Scripts\python.exe scripts/evaluate_project.py
-.\.venv\Scripts\python.exe -m pytest -v backend/tests/
+.\.venv\Scripts\python.exe -m pytest -v --cov=backend/app --cov-branch backend/tests/
+.\.venv\Scripts\ruff.exe check backend scripts
+.\.venv\Scripts\pyright.exe
 .\.venv\Scripts\python.exe scripts/evaluate_ocr.py --modes tesseract
 .\.venv\Scripts\python.exe scripts/check_secrets.py
 ```
 Frontend verification (`frontend/`):
 ```powershell
+npx tsc --noEmit
 npm run lint
 npm run build
 npx playwright test --reporter=list
@@ -108,18 +111,15 @@ npx playwright test --reporter=list
 
 ---
 
-## Google Cloud Run Deployment Readiness
+## Live Render Deployment & Container Readiness
 
-MedRelay AI is **Cloud Run-ready** as a single-container web application ([`Dockerfile`](Dockerfile), [`.dockerignore`](.dockerignore), [`.gcloudignore`](.gcloudignore)) listening on `0.0.0.0:${PORT:-8080}` with single-worker Uvicorn, prebuilt SQLite DB and XGBoost model, relative `/api` routing, runtime `MEDRELAY_JWT_SECRET` enforcement, rate limiting, and non-root execution (`USER appuser`).
-
-- **Official Cloud Run Guide**: [Cloud Run Deployment Guide](docs/CLOUD_RUN_DEPLOYMENT.md) *(resource-efficient defaults: `min-instances=0`, `max-instances=1`, `1 vCPU`, `1 GiB`, `concurrency=2`, request-based billing, Gemini disabled unless explicitly configured)*
-- **Optional Backup Target**: [render.yaml](render.yaml) | [Deployment Overview](docs/DEPLOYMENT.md)
-- **Status**: Linux container build and live `.run.app` deployment remain pending execution on Google Cloud Build / Cloud Run (no live public URL is published until deployed and verified). Container storage on free/ephemeral tiers is temporary and resets runtime changes to the `08/12/2026` snapshot on instance restarts.
+- **Live Public Application (Render)**: [https://medrelay-ai.onrender.com](https://medrelay-ai.onrender.com) — single-container Render Free Docker web service ([`render.yaml`](render.yaml), `USER appuser`, runtime `PORT=10000`, relative `/api` routing, runtime `MEDRELAY_JWT_SECRET` enforcement, isolated public demo mode, and ephemeral SQLite storage resetting to the `08/12/2026` snapshot on restarts). See also [Deployment Overview](docs/DEPLOYMENT.md).
+- **Google Cloud Run Readiness**: Container configuration ([`Dockerfile`](Dockerfile), [`.dockerignore`](.dockerignore), [`.gcloudignore`](.gcloudignore)) also supports optional deployment to Cloud Run (`0.0.0.0:${PORT:-8080}`, single-worker Uvicorn) as documented in [Cloud Run Deployment Guide](docs/CLOUD_RUN_DEPLOYMENT.md) *(note: live URL above is hosted on Render, not Cloud Run; Cloud Run deployment remains optional/pending)*.
 
 ## Security, Accessibility & Governance
 
 - Strong runtime JWT secret enforcement (`MEDRELAY_JWT_SECRET >= 32` chars) in `production`, per-IP rate limiting, HTTP security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Content-Security-Policy`, `Cache-Control: no-store` on `/api/auth/*`), CSV formula-injection neutralization, bounded uploads (`5 MB`, `12M` pixel cap, `10,000`-row cap), and non-mutating public Demo Sandbox isolation.
-- Accessibility checks verified `0` critical or serious `@axe-core/playwright` violations (`wcag2a`/`wcag2aa`/`wcag21aa`/`wcag22aa`) across all `18` pages, the keyboard-accessible Command Palette dialog, Light/Dark themes, and `320px`/`375px`/`768px` responsive viewports (`prefers-reduced-motion` supported; manual keyboard Tab/Escape checks performed, screen-reader testing pending).
+- Accessibility checks verified `0` critical or serious `@axe-core/playwright` violations (`wcag2a`/`wcag2aa`/`wcag21aa`/`wcag22aa`) across all `18` pages, keyboard-accessible modal dialogs (`CommandPaletteModal`, `InventoryPage` recall modal, mobile navigation drawer with `Escape` focus restoration), `RiskHeatmapTable` keyboard cells, Light/Dark themes, and `320px`/`375px`/`640px`/`768px` responsive viewports (`prefers-reduced-motion` supported; manual keyboard Tab/Enter/Escape checks performed, screen-reader testing unavailable).
 - Automated redacted secret scanning via [`scripts/check_secrets.py`](scripts/check_secrets.py) (`AIza` & `AQ.` key detection, `0` current working-tree findings), Ruff/Bandit static checks, and GitHub Actions ([`.github/workflows/security-scan.yml`](.github/workflows/security-scan.yml) and [`.github/workflows/ci.yml`](.github/workflows/ci.yml)). See [Security Audit](docs/SECURITY_AUDIT.md) and [Secret Remediation](docs/SECRET_REMEDIATION.md) for historical commit and dependency disclosures.
 
 ---

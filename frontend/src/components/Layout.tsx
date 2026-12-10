@@ -28,15 +28,10 @@ import {
   TrendingUp,
   X,
 } from "lucide-react";
-import { apiFetch } from "../api/client";
+import { apiFetch, getErrorMessage, isAbortError } from "../api/client";
+import { CommandPaletteModal } from "./CommandPaletteModal";
 import { useAuth } from "../context/AuthContext";
 import { Language, useThemeLang } from "../context/ThemeLanguageContext";
-
-interface SearchResults {
-  facilities: Array<{ id: string; label: string; sub: string; route: string }>;
-  medicines: Array<{ id: string; label: string; sub: string; route: string }>;
-  batches: Array<{ id: string; label: string; sub: string; route: string }>;
-}
 
 interface NotificationItem {
   level: string;
@@ -54,12 +49,12 @@ export const Layout: React.FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [notifError, setNotifError] = useState<string | null>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const mobileTriggerRef = useRef<HTMLButtonElement>(null);
+  const mobileCloseRef = useRef<HTMLButtonElement>(null);
 
   const NAV_GROUPS = [
     {
@@ -100,17 +95,27 @@ export const Layout: React.FC = () => {
     },
   ];
 
+  const closeMobileDrawer = () => {
+    setMobileOpen(false);
+    requestAnimationFrame(() => mobileTriggerRef.current?.focus());
+  };
+
   useEffect(() => {
     if (!notifOpen && notifications.length > 0) return;
-    let active = true;
-    apiFetch<{ count: number; items: NotificationItem[] }>("/api/notifications")
+    const controller = new AbortController();
+    apiFetch<{ count: number; items: NotificationItem[] }>("/api/notifications", { signal: controller.signal })
       .then((res) => {
-        if (active) setNotifications(res.items || []);
+        if (!controller.signal.aborted) {
+          setNotifications(res.items || []);
+          setNotifError(null);
+        }
       })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
+      .catch((err) => {
+        if (!isAbortError(err)) {
+          setNotifError(getErrorMessage(err, "Could not load notifications"));
+        }
+      });
+    return () => controller.abort();
   }, [notifOpen, notifications.length]);
 
   useEffect(() => {
@@ -125,6 +130,12 @@ export const Layout: React.FC = () => {
           }
           return false;
         });
+        setMobileOpen((wasMobile) => {
+          if (wasMobile) {
+            requestAnimationFrame(() => mobileTriggerRef.current?.focus());
+          }
+          return false;
+        });
         setNotifOpen(false);
       }
     };
@@ -133,26 +144,17 @@ export const Layout: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (searchOpen) {
-      requestAnimationFrame(() => searchInputRef.current?.focus());
+    if (mobileOpen) {
+      requestAnimationFrame(() => mobileCloseRef.current?.focus());
     }
-  }, [searchOpen]);
-
-  useEffect(() => {
-    if (!searchTerm.trim()) {
-      setSearchResults(null);
-      return;
-    }
-    const timer = setTimeout(() => {
-      apiFetch<SearchResults>(`/api/search?q=${encodeURIComponent(searchTerm)}`)
-        .then(setSearchResults)
-        .catch(() => {});
-    }, 180);
-    return () => clearTimeout(timer);
-  }, [searchTerm]);
+  }, [mobileOpen]);
 
   const currentLabel =
     NAV_GROUPS.flatMap((g) => g.items).find((item) => location.pathname.startsWith(item.to))?.label || "MedRelay AI";
+
+  useEffect(() => {
+    document.title = `${currentLabel} — MedRelay AI`;
+  }, [currentLabel]);
 
   const handleLogout = () => {
     logout();
@@ -237,15 +239,22 @@ export const Layout: React.FC = () => {
       <aside className="hidden lg:block shrink-0 sticky top-0 h-screen">{sidebarContent}</aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile navigation"
+          className="fixed inset-0 z-50 lg:hidden flex"
+        >
           <div className="relative z-10 h-full">{sidebarContent}</div>
-          <div className="flex-1 bg-slate-900/60" onClick={() => setMobileOpen(false)} />
+          <div className="flex-1 bg-slate-900/60" onClick={closeMobileDrawer} />
           <button
-            onClick={() => setMobileOpen(false)}
-            className="absolute top-4 right-4 z-20 p-2 rounded-lg bg-white text-slate-900"
+            ref={mobileCloseRef}
+            type="button"
+            onClick={closeMobileDrawer}
+            className="absolute top-4 right-4 z-20 p-2 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
             aria-label="Close navigation"
           >
-            <X className="w-5 h-5" />
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
       )}
@@ -254,11 +263,14 @@ export const Layout: React.FC = () => {
         <header className="h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-6 flex items-center justify-between sticky top-0 z-30 gap-1.5 sm:gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
+              ref={mobileTriggerRef}
+              type="button"
               onClick={() => setMobileOpen(true)}
+              aria-expanded={mobileOpen}
               className="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
               aria-label="Open navigation"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-5 h-5" aria-hidden="true" />
             </button>
             <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 truncate">
               <Link to="/" className="hover:text-teal-700 dark:hover:text-teal-300 font-medium">MedRelay</Link>
@@ -308,6 +320,11 @@ export const Layout: React.FC = () => {
                     <button onClick={() => setNotifOpen(false)} className="text-xs text-slate-400">Close</button>
                   </div>
                   <div className="space-y-2 max-h-72 overflow-y-auto">
+                    {notifError && (
+                      <div role="alert" className="p-2 rounded bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 text-xs">
+                        {notifError}
+                      </div>
+                    )}
                     {notifications.map((n, i) => (
                       <Link
                         key={i}
@@ -316,7 +333,7 @@ export const Layout: React.FC = () => {
                         className="block p-2 rounded-lg border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs"
                       >
                         <div className="font-semibold text-slate-900 dark:text-white">{n.title}</div>
-                        <div className="text-[11px] text-slate-500">{n.detail}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">{n.detail}</div>
                       </Link>
                     ))}
                   </div>
@@ -370,88 +387,12 @@ export const Layout: React.FC = () => {
         </main>
       </div>
 
-      {/* Command Palette Modal */}
-      {searchOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 flex items-start justify-center pt-20 p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setSearchOpen(false);
-              searchTriggerRef.current?.focus();
-            }
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="command-palette-title"
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl max-w-xl w-full p-4 shadow-2xl"
-          >
-            <h2 id="command-palette-title" className="sr-only">Command Palette Search</h2>
-            <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-              <Search className="w-4 h-4 text-slate-400" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                autoFocus
-                aria-label="Search facilities, medicines, or batches"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search facilities (Godavari, F001), medicines (ORS, M001), or batches..."
-                className="flex-1 bg-transparent text-sm focus:outline-none"
-              />
-              <button
-                onClick={() => {
-                  setSearchOpen(false);
-                  searchTriggerRef.current?.focus();
-                }}
-                aria-label="ESC Close command palette"
-                className="px-1.5 py-0.5 text-xs text-slate-600 dark:text-slate-300 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                ESC
-              </button>
-            </div>
-            <div className="mt-3 max-h-72 overflow-y-auto space-y-2 text-xs">
-              {!searchTerm && (
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { label: "M001 ORS Redistribution", to: "/redistribution" },
-                    { label: "EquityAI Policy Compare", to: "/equity" },
-                    { label: "CrisisTwin War Room", to: "/crisistwin" },
-                    { label: "Ask Supply Copilot", to: "/copilot" },
-                    { label: "TrustStock & SmartImport", to: "/truststock" },
-                    { label: "Guided Product Tour", to: "/settings" },
-                  ].map((q) => (
-                    <button
-                      key={q.to}
-                      onClick={() => {
-                        setSearchOpen(false);
-                        navigate(q.to);
-                      }}
-                      className="text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-teal-500 font-semibold"
-                    >
-                      {q.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {searchResults &&
-                [...searchResults.facilities, ...searchResults.medicines, ...searchResults.batches].map((hit) => (
-                  <button
-                    key={hit.id}
-                    onClick={() => {
-                      setSearchOpen(false);
-                      navigate(hit.route);
-                    }}
-                    className="w-full text-left p-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex justify-between"
-                  >
-                    <span className="font-semibold">{hit.id} — {hit.label}</span>
-                    <span className="text-slate-500">{hit.sub}</span>
-                  </button>
-                ))}
-            </div>
-          </div>
-        </div>
-      )}
+      <CommandPaletteModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onNavigate={(route) => navigate(route)}
+        restoreFocusTo={searchTriggerRef}
+      />
     </div>
   );
 };

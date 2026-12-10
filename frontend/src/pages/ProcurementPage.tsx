@@ -71,7 +71,7 @@ export const ProcurementPage: React.FC = () => {
                   <div className="font-bold">{s.supplier_id}: {s.name}</div>
                   <div className="mt-1">Reliability: <b className="text-teal-700 dark:text-teal-400">{s.reliability_score}/100</b></div>
                   <div className="text-slate-600 dark:text-slate-400">Lead: {s.nominal_lead_days}d &rarr; <b>{s.predicted_lead_days}d</b></div>
-                  <div className="text-[11px] text-slate-500">On-time: {s.on_time_rate_pct}% • P90 delay: {s.p90_delay_days}d</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">On-time: {s.on_time_rate_pct}% • P90 delay: {s.p90_delay_days}d</div>
                 </div>
               ))}
             </div>
@@ -80,19 +80,19 @@ export const ProcurementPage: React.FC = () => {
           {/* Budget Summary & Collaborative Pools */}
           <div className="grid sm:grid-cols-3 gap-4">
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-xs">
-              <div className="text-slate-500 uppercase font-semibold">Budget Allocated</div>
-              <div className="text-xl font-bold text-teal-700 mt-1">{formatINR(data.budget_allocated_inr)}</div>
-              <div className="text-slate-500 mt-1">Cap: {formatINR(data.budget_inr)} • {data.within_budget_count} within / {data.deferred_over_budget_count} deferred</div>
+              <div className="text-slate-500 dark:text-slate-400 uppercase font-semibold">Budget Allocated</div>
+              <div className="text-xl font-bold text-teal-700 dark:text-teal-400 mt-1">{formatINR(data.budget_allocated_inr)}</div>
+              <div className="text-slate-500 dark:text-slate-400 mt-1">Cap: {formatINR(data.budget_inr)} • {data.within_budget_count} within / {data.deferred_over_budget_count} deferred</div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-xs">
-              <div className="text-slate-500 uppercase font-semibold">Collaborative Pools (F038)</div>
+              <div className="text-slate-500 dark:text-slate-400 uppercase font-semibold">Collaborative Pools (F038)</div>
               <div className="text-xl font-bold mt-1">{data.collaborative_pools.length}</div>
-              <div className="text-slate-500 mt-1">Multi-facility consolidated orders</div>
+              <div className="text-slate-500 dark:text-slate-400 mt-1">Multi-facility consolidated orders</div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-xs">
-              <div className="text-slate-500 uppercase font-semibold">Dependency Risks (F039)</div>
-              <div className="text-xl font-bold text-amber-700 mt-1">{data.dependency_risks.length}</div>
-              <div className="text-slate-500 mt-1">Medicines with ≤2 eligible suppliers</div>
+              <div className="text-slate-500 dark:text-slate-400 uppercase font-semibold">Dependency Risks (F039)</div>
+              <div className="text-xl font-bold text-amber-700 dark:text-amber-400 mt-1">{data.dependency_risks.length}</div>
+              <div className="text-slate-500 dark:text-slate-400 mt-1">Medicines with ≤2 eligible suppliers</div>
             </div>
           </div>
 

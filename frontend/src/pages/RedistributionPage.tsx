@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Activity, CheckCircle2, Play, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
-import { apiFetch } from "../api/client";
+import { apiFetch, getErrorMessage, isAbortError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { ErrorPanel, LoadingPanel, PageHeader } from "../components/Badges";
+import { useFacilitiesAndMedicines } from "../hooks/useAbortableAsync";
 import { formatINR } from "../utils/format";
 import type {
-  Medicine,
   PlanBResponse,
   ProactiveRepositioningResponse,
   RedistributionOptimizeResponse,
@@ -16,7 +16,7 @@ export const RedistributionPage: React.FC = () => {
   const { user } = useAuth();
   const canPersist = user?.role === "admin" || user?.role === "pharmacist" || user?.role === "demo_reviewer";
 
-  const [medicines, setMedicines] = useState<Medicine[]>([]);
+  const { medicines } = useFacilitiesAndMedicines(false);
   const [params] = useSearchParams();
   const [medId, setMedId] = useState(params.get("medicine_id") || "M001");
   const [result, setResult] = useState<RedistributionOptimizeResponse | null>(null);
@@ -29,11 +29,18 @@ export const RedistributionPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    apiFetch<Medicine[]>("/api/medicines").then(setMedicines).catch(() => {});
-    apiFetch<ProactiveRepositioningResponse>("/api/redistribution/proactive?horizon_days=10").then(setProactive).catch(() => {});
+    const controller = new AbortController();
+    apiFetch<ProactiveRepositioningResponse>("/api/redistribution/proactive?horizon_days=10", { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setProactive(res);
+      })
+      .catch((e) => {
+        if (!isAbortError(e)) setError((prev) => prev || getErrorMessage(e, "Failed to load proactive repositioning"));
+      });
+    return () => controller.abort();
   }, []);
 
-  const runOptimizer = useCallback(async (persist: boolean) => {
+  const runOptimizer = useCallback(async (persist: boolean, signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     setPersistedMsg(null);
@@ -41,35 +48,45 @@ export const RedistributionPage: React.FC = () => {
       const res = await apiFetch<RedistributionOptimizeResponse>("/api/redistribution/optimize", {
         method: "POST",
         body: JSON.stringify({ medicine_id: medId, horizon_days: 14, persist_proposals: persist }),
+        signal,
       });
-      setResult(res);
-      if (persist) {
-        const suffix = user?.role === "demo_reviewer" ? " (Isolated Demo Sandbox — shared server inventory untouched)" : "";
-        setPersistedMsg(`Saved ${res.proposals_created ?? 0} transfer proposal(s) to Approvals & Safety queue.${suffix}`);
+      if (!signal?.aborted) {
+        setResult(res);
+        if (persist) {
+          const suffix = user?.role === "demo_reviewer" ? " (Isolated Demo Sandbox — shared server inventory untouched)" : "";
+          setPersistedMsg(`Saved ${res.proposals_created ?? 0} transfer proposal(s) to Approvals & Safety queue.${suffix}`);
+        }
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Optimization failed");
+      if (!isAbortError(e)) setError(getErrorMessage(e, "Optimization failed"));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [medId, user?.role]);
 
   const runPlanB = async () => {
-    const res = await apiFetch<PlanBResponse>("/api/redistribution/plan-b", {
-      method: "POST",
-      body: JSON.stringify({
-        medicine_id: medId,
-        policy: "equity_first",
-        closed_routes: closedRoute ? [closedRoute] : [],
-        declined_donors: declinedDonor ? [declinedDonor] : [],
-      }),
-    });
-    setPlanB(res);
+    setError(null);
+    try {
+      const res = await apiFetch<PlanBResponse>("/api/redistribution/plan-b", {
+        method: "POST",
+        body: JSON.stringify({
+          medicine_id: medId,
+          policy: "equity_first",
+          closed_routes: closedRoute ? [closedRoute] : [],
+          declined_donors: declinedDonor ? [declinedDonor] : [],
+        }),
+      });
+      setPlanB(res);
+    } catch (e) {
+      setError(getErrorMessage(e, "Plan B re-optimization failed"));
+    }
   };
 
   useEffect(() => {
-    void runOptimizer(false);
+    const controller = new AbortController();
+    void runOptimizer(false, controller.signal);
     setPlanB(null);
+    return () => controller.abort();
   }, [runOptimizer]);
 
   return (
@@ -120,23 +137,23 @@ export const RedistributionPage: React.FC = () => {
         <>
           <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-              <div className="text-[11px] uppercase text-slate-500 font-semibold">OR-Tools Status</div>
-              <div className="text-lg font-bold text-teal-700 mt-1">{result.solver_status}</div>
+              <div className="text-[11px] uppercase text-slate-500 dark:text-slate-400 font-semibold">OR-Tools Status</div>
+              <div className="text-lg font-bold text-teal-700 dark:text-teal-400 mt-1">{result.solver_status}</div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-              <div className="text-[11px] uppercase text-slate-500 font-semibold">Allocated / Need</div>
+              <div className="text-[11px] uppercase text-slate-500 dark:text-slate-400 font-semibold">Allocated / Need</div>
               <div className="text-lg font-bold mt-1">{result.total_allocated_units} / {result.total_need_units} u</div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-              <div className="text-[11px] uppercase text-slate-500 font-semibold">Remaining Unmet</div>
-              <div className="text-lg font-bold text-amber-700 mt-1">{result.remaining_unmet_units} u</div>
+              <div className="text-[11px] uppercase text-slate-500 dark:text-slate-400 font-semibold">Remaining Unmet</div>
+              <div className="text-lg font-bold text-amber-700 dark:text-amber-400 mt-1">{result.remaining_unmet_units} u</div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-              <div className="text-[11px] uppercase text-slate-500 font-semibold">Expiry Rescued</div>
-              <div className="text-lg font-bold text-emerald-700 mt-1">{result.total_expiry_rescued_units} u</div>
+              <div className="text-[11px] uppercase text-slate-500 dark:text-slate-400 font-semibold">Expiry Rescued</div>
+              <div className="text-lg font-bold text-emerald-700 dark:text-emerald-400 mt-1">{result.total_expiry_rescued_units} u</div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-              <div className="text-[11px] uppercase text-slate-500 font-semibold">Transport Cost</div>
+              <div className="text-[11px] uppercase text-slate-500 dark:text-slate-400 font-semibold">Transport Cost</div>
               <div className="text-lg font-bold mt-1">{formatINR(result.total_transport_cost_inr)}</div>
             </div>
           </div>
@@ -148,14 +165,14 @@ export const RedistributionPage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                   <div>
                     <div className="text-sm font-bold">{tr.from_facility_id} ({tr.from_facility_name}) &rarr; {tr.to_facility_id} ({tr.to_facility_name})</div>
-                    <div className="text-xs text-slate-500 font-mono">{tr.proposal_id} • {tr.route_id} ({tr.travel_hours}h, {formatINR(tr.transfer_cost_inr)})</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">{tr.proposal_id} • {tr.route_id} ({tr.travel_hours}h, {formatINR(tr.transfer_cost_inr)})</div>
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="px-3 py-1 rounded-full bg-teal-50 dark:bg-teal-950 border border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300 text-xs font-bold">{tr.quantity} units</span>
                     {tr.safety_report.passed ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700"><ShieldCheck className="w-4 h-4" /> Safety Verified</span>
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400"><ShieldCheck className="w-4 h-4" /> Safety Verified</span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700"><XCircle className="w-4 h-4" /> Violation</span>
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 dark:text-red-400"><XCircle className="w-4 h-4" /> Violation</span>
                     )}
                   </div>
                 </div>
@@ -187,7 +204,7 @@ export const RedistributionPage: React.FC = () => {
                   <ShieldAlert className="w-4 h-4 text-amber-600" />
                   Plan B Alternative Recovery Engine (F020)
                 </h2>
-                <p className="text-xs text-slate-500">Simulate route closure or donor decline; revised proposals require new human authorization.</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Simulate route closure or donor decline; revised proposals require new human authorization.</p>
               </div>
               <button onClick={runPlanB} className="px-4 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800">
                 Compute Plan B
@@ -222,7 +239,7 @@ export const RedistributionPage: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-bold">Proactive Pre-Stockout Repositioning (F019 — {proactive.horizon_days}d Window)</h2>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
                     Facilities holding remaining stock (&gt; 0 u) predicted to enter shortage soon. Advisory only — human approval required; inventory untouched.
                   </p>
                 </div>
@@ -236,14 +253,14 @@ export const RedistributionPage: React.FC = () => {
                         {c.usable_stock} u ({c.days_remaining}d)
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate">{c.facility_name} — {c.medicine_name}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{c.facility_name} — {c.medicine_name}</div>
                     <div className="text-[11px]">
                       {c.proactive_transfers && c.proactive_transfers.length > 0 ? (
                         <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
                           Suggested donor: {c.proactive_transfers[0].from_facility_id} (+{c.proactive_transfers[0].quantity} u)
                         </span>
                       ) : (
-                        <span className="text-slate-500">{c.no_eligible_donor_reason || "No safe donor available"}</span>
+                        <span className="text-slate-500 dark:text-slate-400">{c.no_eligible_donor_reason || "No safe donor available"}</span>
                       )}
                     </div>
                     <button

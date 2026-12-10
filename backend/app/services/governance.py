@@ -3,10 +3,11 @@ from __future__ import annotations
 import datetime as dt
 import json
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence, cast
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import false, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
@@ -123,6 +124,184 @@ def create_transfer_proposal(
     return prop
 
 
+def _revalidate_proposal_safety(
+    db: Session,
+    prop: TransferProposal,
+    items: Sequence[TransferItem],
+    *,
+    target_status: str,
+    as_of: dt.date,
+) -> None:
+    if target_status not in ("APPROVED", "RESERVED", "IN_TRANSIT"):
+        return
+    check_items = [{"batch_id": it.batch_id, "quantity": it.quantity} for it in items]
+    owned: Dict[str, int] = {}
+    if target_status == "IN_TRANSIT":
+        reservations = db.scalars(
+            select(InventoryReservation).where(
+                InventoryReservation.proposal_id == prop.proposal_id,
+                InventoryReservation.status == "ACTIVE",
+            )
+        ).all()
+        owned = {r.batch_id: r.reserved_qty for r in reservations}
+        if owned != {it.batch_id: it.quantity for it in items}:
+            raise HTTPException(status_code=409, detail="Reservation no longer matches this shipment")
+    safety = verify_transfer_safety(
+        db,
+        from_facility_id=prop.from_facility_id,
+        to_facility_id=prop.to_facility_id,
+        medicine_id=prop.medicine_id,
+        route_id=prop.route_id,
+        items=check_items,
+        as_of=as_of,
+        owned_reservations=owned,
+    )
+    prop.safety_verified = safety["passed"]
+    prop.safety_report_json = json.dumps(safety)
+    if not safety["passed"]:
+        db.flush()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": "Safety verification failed", "violations": safety["violations"]},
+        )
+
+
+def _apply_reserved_state(db: Session, prop: TransferProposal, items: Sequence[TransferItem]) -> None:
+    for it in items:
+        dup = db.scalar(
+            select(InventoryReservation).where(
+                InventoryReservation.proposal_id == prop.proposal_id,
+                InventoryReservation.batch_id == it.batch_id,
+            )
+        )
+        if dup is not None:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=f"Duplicate reservation for batch {it.batch_id}")
+
+        upd = cast(
+            CursorResult[Any],
+            db.execute(
+                update(InventoryBatch)
+                .where(
+                    InventoryBatch.batch_id == it.batch_id,
+                    InventoryBatch.quality_status == "usable",
+                    (InventoryBatch.quantity - InventoryBatch.reserved_quantity) >= it.quantity,
+                )
+                .values(reserved_quantity=InventoryBatch.reserved_quantity + it.quantity)
+            ),
+        )
+        if upd.rowcount != 1:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail=f"Insufficient unreserved stock on batch {it.batch_id} during atomic reservation",
+            )
+        db.add(
+            InventoryReservation(
+                proposal_id=prop.proposal_id,
+                batch_id=it.batch_id,
+                facility_id=prop.from_facility_id,
+                medicine_id=prop.medicine_id,
+                reserved_qty=it.quantity,
+                status="ACTIVE",
+            )
+        )
+
+
+def _apply_received_state(db: Session, prop: TransferProposal, items: Sequence[TransferItem], *, as_of: dt.date) -> None:
+    med = db.get(Medicine, prop.medicine_id)
+    for it in items:
+        upd = cast(
+            CursorResult[Any],
+            db.execute(
+                update(InventoryBatch)
+                .where(
+                    InventoryBatch.batch_id == it.batch_id,
+                    InventoryBatch.quantity >= it.quantity,
+                    InventoryBatch.reserved_quantity >= it.quantity,
+                )
+                .values(
+                    quantity=InventoryBatch.quantity - it.quantity,
+                    reserved_quantity=InventoryBatch.reserved_quantity - it.quantity,
+                )
+            ),
+        )
+        if upd.rowcount != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=f"Failed to deduct stock from batch {it.batch_id}")
+
+        db.execute(
+            update(InventoryReservation)
+            .where(
+                InventoryReservation.proposal_id == prop.proposal_id,
+                InventoryReservation.batch_id == it.batch_id,
+                InventoryReservation.status == "ACTIVE",
+            )
+            .values(status="CONSUMED")
+        )
+        src_batch = db.get(InventoryBatch, it.batch_id)
+        quality_status = src_batch.quality_status if src_batch is not None else "usable"
+        dest_batch_id = f"B-{prop.to_facility_id}-{prop.medicine_id}-TRF-{prop.proposal_id[-6:]}-{it.id}"
+        db.add(
+            InventoryBatch(
+                batch_id=dest_batch_id,
+                facility_id=prop.to_facility_id,
+                medicine_id=prop.medicine_id,
+                quantity=it.quantity,
+                reserved_quantity=0,
+                received_date=as_of,
+                expiry_date=it.expiry_date,
+                quality_status=quality_status,
+                last_verified_date=as_of,
+                cold_chain_required=med.cold_chain_required if med else False,
+                unit_cost_inr=med.unit_cost_inr if med else 0.0,
+            )
+        )
+        db.add(
+            InventoryTransaction(
+                tx_date=as_of,
+                facility_id=prop.from_facility_id,
+                medicine_id=prop.medicine_id,
+                batch_id=it.batch_id,
+                tx_type="TRANSFER_OUT",
+                quantity_delta=-it.quantity,
+                reference_id=prop.proposal_id,
+                notes=f"Transferred to {prop.to_facility_id}",
+            )
+        )
+        db.add(
+            InventoryTransaction(
+                tx_date=as_of,
+                facility_id=prop.to_facility_id,
+                medicine_id=prop.medicine_id,
+                batch_id=dest_batch_id,
+                tx_type="TRANSFER_IN",
+                quantity_delta=it.quantity,
+                reference_id=prop.proposal_id,
+                notes=f"Received from {prop.from_facility_id} (source {it.batch_id})",
+            )
+        )
+
+
+def _release_active_reservations(db: Session, proposal_id: str) -> None:
+    active_res = db.scalars(
+        select(InventoryReservation).where(
+            InventoryReservation.proposal_id == proposal_id,
+            InventoryReservation.status == "ACTIVE",
+        )
+    ).all()
+    for r in active_res:
+        db.execute(
+            update(InventoryBatch)
+            .where(
+                InventoryBatch.batch_id == r.batch_id,
+                InventoryBatch.reserved_quantity >= r.reserved_qty,
+            )
+            .values(reserved_quantity=InventoryBatch.reserved_quantity - r.reserved_qty)
+        )
+        r.status = "RELEASED"
+
+
 def transition_transfer_state(
     db: Session,
     *,
@@ -140,13 +319,12 @@ def transition_transfer_state(
         )
 
     # Serialize verification and state changes with recalls and competing reservations.
-    db.execute(update(TransferProposal).where(False).values(status=TransferProposal.status))
+    db.execute(update(TransferProposal).where(false()).values(status=TransferProposal.status))
     prop = db.get(TransferProposal, proposal_id, populate_existing=True)
     if prop is None:
         raise HTTPException(status_code=404, detail="Transfer proposal not found")
 
     if prop.status == target_status:
-        # Idempotent repeat call
         return prop
 
     if target_status not in ALLOWED_TRANSITIONS.get(prop.status, set()):
@@ -160,184 +338,33 @@ def transition_transfer_state(
         raise HTTPException(status_code=400, detail="Proposal has no batch items")
 
     as_of = settings.sim_date
+    _revalidate_proposal_safety(db, prop, items, target_status=target_status, as_of=as_of)
 
-    # Re-validate safety before APPROVED, RESERVED, or IN_TRANSIT
-    if target_status in ("APPROVED", "RESERVED", "IN_TRANSIT"):
-        # For IN_TRANSIT, items are already reserved by THIS proposal; temporarily check against (avail + this proposal's reservation)
-        check_items = [{"batch_id": it.batch_id, "quantity": it.quantity} for it in items]
-        owned = {}
-        if target_status == "IN_TRANSIT":
-            reservations = db.scalars(select(InventoryReservation).where(
-                InventoryReservation.proposal_id == proposal_id,
-                InventoryReservation.status == "ACTIVE",
-            )).all()
-            owned = {r.batch_id: r.reserved_qty for r in reservations}
-            if owned != {it.batch_id: it.quantity for it in items}:
-                raise HTTPException(status_code=409, detail="Reservation no longer matches this shipment")
-        safety = verify_transfer_safety(
-            db,
-            from_facility_id=prop.from_facility_id,
-            to_facility_id=prop.to_facility_id,
-            medicine_id=prop.medicine_id,
-            route_id=prop.route_id,
-            items=check_items,
-            as_of=as_of,
-            owned_reservations=owned,
-        )
-        prop.safety_verified = safety["passed"]
-        prop.safety_report_json = json.dumps(safety)
-        if not safety["passed"]:
-            db.flush()
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"message": "Safety verification failed", "violations": safety["violations"]},
+    res = cast(
+        CursorResult[Any],
+        db.execute(
+            update(TransferProposal)
+            .where(
+                TransferProposal.proposal_id == proposal_id,
+                TransferProposal.status == prop.status,
             )
-
-    # Conditional optimistic update on proposal status to prevent concurrent races
-    res = db.execute(
-        update(TransferProposal)
-        .where(
-            TransferProposal.proposal_id == proposal_id,
-            TransferProposal.status == prop.status,
-        )
-        .values(
-            status=target_status,
-            approved_by=user.username if target_status == "APPROVED" else prop.approved_by,
-            updated_at=dt.datetime.now(dt.timezone.utc),
-        )
+            .values(
+                status=target_status,
+                approved_by=user.username if target_status == "APPROVED" else prop.approved_by,
+                updated_at=dt.datetime.now(dt.timezone.utc),
+            )
+        ),
     )
     if res.rowcount != 1:
         db.rollback()
         raise HTTPException(status_code=409, detail="Concurrent modification detected on transfer proposal")
 
     if target_status == "RESERVED":
-        for it in items:
-            # Check no duplicate reservation exists
-            dup = db.scalar(
-                select(InventoryReservation).where(
-                    InventoryReservation.proposal_id == proposal_id,
-                    InventoryReservation.batch_id == it.batch_id,
-                )
-            )
-            if dup is not None:
-                db.rollback()
-                raise HTTPException(status_code=409, detail=f"Duplicate reservation for batch {it.batch_id}")
-
-            upd = db.execute(
-                update(InventoryBatch)
-                .where(
-                    InventoryBatch.batch_id == it.batch_id,
-                    InventoryBatch.quality_status == "usable",
-                    (InventoryBatch.quantity - InventoryBatch.reserved_quantity) >= it.quantity,
-                )
-                .values(reserved_quantity=InventoryBatch.reserved_quantity + it.quantity)
-            )
-            if upd.rowcount != 1:
-                db.rollback()
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Insufficient unreserved stock on batch {it.batch_id} during atomic reservation",
-                )
-            db.add(
-                InventoryReservation(
-                    proposal_id=proposal_id,
-                    batch_id=it.batch_id,
-                    facility_id=prop.from_facility_id,
-                    medicine_id=prop.medicine_id,
-                    reserved_qty=it.quantity,
-                    status="ACTIVE",
-                )
-            )
-
+        _apply_reserved_state(db, prop, items)
     elif target_status == "RECEIVED":
-        med = db.get(Medicine, prop.medicine_id)
-        for it in items:
-            upd = db.execute(
-                update(InventoryBatch)
-                .where(
-                    InventoryBatch.batch_id == it.batch_id,
-                    InventoryBatch.quantity >= it.quantity,
-                    InventoryBatch.reserved_quantity >= it.quantity,
-                )
-                .values(
-                    quantity=InventoryBatch.quantity - it.quantity,
-                    reserved_quantity=InventoryBatch.reserved_quantity - it.quantity,
-                )
-            )
-            if upd.rowcount != 1:
-                db.rollback()
-                raise HTTPException(status_code=409, detail=f"Failed to deduct stock from batch {it.batch_id}")
-
-            db.execute(
-                update(InventoryReservation)
-                .where(
-                    InventoryReservation.proposal_id == proposal_id,
-                    InventoryReservation.batch_id == it.batch_id,
-                    InventoryReservation.status == "ACTIVE",
-                )
-                .values(status="CONSUMED")
-            )
-
-            # Credit destination batch
-            dest_batch_id = f"B-{prop.to_facility_id}-{prop.medicine_id}-TRF-{proposal_id[-6:]}-{it.id}"
-            db.add(
-                InventoryBatch(
-                    batch_id=dest_batch_id,
-                    facility_id=prop.to_facility_id,
-                    medicine_id=prop.medicine_id,
-                    quantity=it.quantity,
-                    reserved_quantity=0,
-                    received_date=as_of,
-                    expiry_date=it.expiry_date,
-                    quality_status=db.get(InventoryBatch, it.batch_id).quality_status,
-                    last_verified_date=as_of,
-                    cold_chain_required=med.cold_chain_required if med else False,
-                    unit_cost_inr=med.unit_cost_inr if med else 0.0,
-                )
-            )
-            db.add(
-                InventoryTransaction(
-                    tx_date=as_of,
-                    facility_id=prop.from_facility_id,
-                    medicine_id=prop.medicine_id,
-                    batch_id=it.batch_id,
-                    tx_type="TRANSFER_OUT",
-                    quantity_delta=-it.quantity,
-                    reference_id=proposal_id,
-                    notes=f"Transferred to {prop.to_facility_id}",
-                )
-            )
-            db.add(
-                InventoryTransaction(
-                    tx_date=as_of,
-                    facility_id=prop.to_facility_id,
-                    medicine_id=prop.medicine_id,
-                    batch_id=dest_batch_id,
-                    tx_type="TRANSFER_IN",
-                    quantity_delta=it.quantity,
-                    reference_id=proposal_id,
-                    notes=f"Received from {prop.from_facility_id} (source {it.batch_id})",
-                )
-            )
-
+        _apply_received_state(db, prop, items, as_of=as_of)
     elif target_status in ("CANCELLED", "REJECTED"):
-        # Release any active reservations
-        active_res = db.scalars(
-            select(InventoryReservation).where(
-                InventoryReservation.proposal_id == proposal_id,
-                InventoryReservation.status == "ACTIVE",
-            )
-        ).all()
-        for r in active_res:
-            db.execute(
-                update(InventoryBatch)
-                .where(
-                    InventoryBatch.batch_id == r.batch_id,
-                    InventoryBatch.reserved_quantity >= r.reserved_qty,
-                )
-                .values(reserved_quantity=InventoryBatch.reserved_quantity - r.reserved_qty)
-            )
-            r.status = "RELEASED"
+        _release_active_reservations(db, proposal_id)
 
     record_audit(
         db,
@@ -382,6 +409,8 @@ def recall_batch(db: Session, *, batch_id: str, reason: str, user: User) -> Dict
         db.flush()
         for item in db.scalars(select(TransferItem).where(TransferItem.batch_id == current.batch_id)).all():
             prop = db.get(TransferProposal, item.proposal_id)
+            if prop is None:
+                continue
             if prop.status == "RECEIVED":
                 # Receipt IDs also resolve lots created by older versions of the demo.
                 child_id = f"B-{prop.to_facility_id}-{prop.medicine_id}-TRF-{prop.proposal_id[-6:]}-{item.id}"

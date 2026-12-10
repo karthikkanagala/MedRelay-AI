@@ -1,5 +1,14 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
 
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "AbortError";
+}
+
+export function getErrorMessage(err: unknown, fallback = "Unexpected request failure"): string {
+  if (err instanceof Error && err.message.trim()) return err.message;
+  return fallback;
+}
+
 export function getStoredToken(): string | null {
   return localStorage.getItem("medrelay_token");
 }

@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, FileSpreadsheet, ShieldX, Upload } from "lucide-react";
-import { apiFetch } from "../api/client";
+import { apiFetch, getErrorMessage, isAbortError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { ErrorPanel, LoadingPanel, PageHeader, StatusBadge } from "../components/Badges";
+import { useFacilitiesAndMedicines } from "../hooks/useAbortableAsync";
 import { formatDateIN } from "../utils/format";
-import type { Facility, Medicine } from "../types";
 
 interface BatchRow {
   batch_id: string;
@@ -54,8 +54,6 @@ export const InventoryPage: React.FC = () => {
 
   const [batches, setBatches] = useState<BatchRow[]>([]);
   const [recon, setRecon] = useState<ReconData | null>(null);
-  const [facilities, setFacilities] = useState<Facility[]>([]);
-  const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [facFilter, setFacFilter] = useState("");
   const [medFilter, setMedFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -67,38 +65,51 @@ export const InventoryPage: React.FC = () => {
   const [recallTarget, setRecallTarget] = useState<string | null>(null);
   const [recallReason, setRecallReason] = useState("Quality inspection hold");
 
-  const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    const params = new URLSearchParams();
-    if (facFilter) params.set("facility_id", facFilter);
-    if (medFilter) params.set("medicine_id", medFilter);
-    if (statusFilter) params.set("quality_status", statusFilter);
+  const load = useCallback(
+    (signal?: AbortSignal) => {
+      setLoading(true);
+      setError(null);
+      const params = new URLSearchParams();
+      if (facFilter) params.set("facility_id", facFilter);
+      if (medFilter) params.set("medicine_id", medFilter);
+      if (statusFilter) params.set("quality_status", statusFilter);
 
-    Promise.all([
-      apiFetch<BatchRow[]>(`/api/inventory/batches?${params.toString()}`),
-      apiFetch<ReconData>("/api/inventory/reconciliation"),
-    ])
-      .then(([b, r]) => {
-        setBatches(b);
-        setRecon(r);
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [facFilter, medFilter, statusFilter]);
+      Promise.all([
+        apiFetch<BatchRow[]>(`/api/inventory/batches?${params.toString()}`, { signal }),
+        apiFetch<ReconData>("/api/inventory/reconciliation", { signal }),
+      ])
+        .then(([b, r]) => {
+          if (!signal?.aborted) {
+            setBatches(b);
+            setRecon(r);
+          }
+        })
+        .catch((e) => {
+          if (!isAbortError(e)) setError(getErrorMessage(e, "Failed to load inventory ledger"));
+        })
+        .finally(() => {
+          if (!signal?.aborted) setLoading(false);
+        });
+    },
+    [facFilter, medFilter, statusFilter]
+  );
+
+  const { facilities, medicines, lookupError } = useFacilitiesAndMedicines(true);
 
   useEffect(() => {
-    Promise.all([apiFetch<Facility[]>("/api/facilities"), apiFetch<Medicine[]>("/api/medicines")])
-      .then(([f, m]) => {
-        setFacilities(f);
-        setMedicines(m);
-      })
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    load();
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
   }, [load]);
+
+  useEffect(() => {
+    if (!recallTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setRecallTarget(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [recallTarget]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -225,9 +236,9 @@ export const InventoryPage: React.FC = () => {
             </div>
           </div>
           <div className="flex gap-4 text-xs mb-3">
-            <span className="font-semibold text-emerald-700">Valid: {preview.valid_count}</span>
-            <span className="font-semibold text-red-700">Errors: {preview.error_count}</span>
-            <span className="font-semibold text-amber-700">Duplicates Rejected: {preview.duplicate_count}</span>
+            <span className="font-semibold text-emerald-700 dark:text-emerald-400">Valid: {preview.valid_count}</span>
+            <span className="font-semibold text-red-700 dark:text-red-400">Errors: {preview.error_count}</span>
+            <span className="font-semibold text-amber-700 dark:text-amber-400">Duplicates Rejected: {preview.duplicate_count}</span>
           </div>
           {preview.errors.length > 0 && (
             <div className="max-h-36 overflow-y-auto bg-red-50 dark:bg-red-950/40 rounded-lg p-3 text-xs text-red-800 dark:text-red-300 space-y-1">
@@ -350,14 +361,26 @@ export const InventoryPage: React.FC = () => {
         </div>
       )}
 
+      {(error || lookupError) && <ErrorPanel message={error || lookupError || ""} />}
       {recallTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl max-w-md w-full p-6 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">Recall Batch {recallTarget}</h3>
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setRecallTarget(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="recall-dialog-title"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl max-w-md w-full p-6 shadow-xl"
+          >
+            <h3 id="recall-dialog-title" className="text-base font-bold text-slate-900 dark:text-white">Recall Batch {recallTarget}</h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 mb-4">
               Recalling this batch immediately blocks allocation and cancels any open transfer proposals using it.
             </p>
             <input
+              autoFocus
               type="text"
               aria-label="Batch recall reason"
               value={recallReason}
@@ -366,12 +389,14 @@ export const InventoryPage: React.FC = () => {
             />
             <div className="flex justify-end gap-2">
               <button
+                type="button"
                 onClick={() => setRecallTarget(null)}
                 className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleRecall}
                 className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
               >

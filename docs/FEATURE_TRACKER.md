@@ -90,8 +90,8 @@ Every feature ID `F001`–`F100` appears exactly once.
 | F083 | Animated medicine transfers | VERIFIED | `frontend/src/pages/NetworkPage.tsx` | `/api/network`, `/network` | Playwright | Animated edges on active proposals |
 | F084 | Facility supply health score | VERIFIED | `backend/app/services/network.py` | `/api/network/facility-health`, `NetworkPage` | Playwright | 0–100 composite risk/staleness score |
 | F085 | Regional shortage propagation timeline | VERIFIED | `backend/app/services/network.py` | `/api/network/facility-health`, `NetworkPage` | Playwright | 14d projected stockout curve |
-| F086 | Predictive warning notifications | VERIFIED | `backend/app/main.py` | `/api/notifications`, Header & Command Centre | Playwright | Critical alerts & expiry warnings |
-| F087 | Prioritized action centre | VERIFIED | `backend/app/main.py` | `/api/command-centre`, `CommandCentrePage` | Playwright | Ranked shortage & rescue actions |
+| F086 | Predictive warning notifications | VERIFIED | `backend/app/routers/health.py` | `/api/notifications`, Header & Command Centre | Playwright | Critical alerts & expiry warnings |
+| F087 | Prioritized action centre | VERIFIED | `backend/app/routers/health.py` | `/api/command-centre`, `CommandCentrePage` | Playwright | Ranked shortage & rescue actions |
 | F088 | Multi-level healthcare supply network | VERIFIED | `backend/app/services/network.py` | `/api/network`, `NetworkPage` | Playwright | Warehouse->Hospital->CHC->PHC |
 | F089 | Facility comparison intelligence | VERIFIED | `frontend/src/pages/NetworkPage.tsx` | `NetworkPage` | Playwright | Side-by-side 2-facility comparison |
 | F090 | Mobile-friendly pharmacist portal | VERIFIED | `frontend/src/components/Layout.tsx` | Responsive layout & mobile drawer | Playwright (`390×844`) | Tested at mobile & desktop |

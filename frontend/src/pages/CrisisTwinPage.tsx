@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, Legend } from "recharts";
 import { FlaskConical, Play, ShieldCheck } from "lucide-react";
-import { apiFetch } from "../api/client";
+import { apiFetch, getErrorMessage, isAbortError } from "../api/client";
 import { ErrorPanel, LoadingPanel, PageHeader } from "../components/Badges";
+import { useFacilitiesAndMedicines } from "../hooks/useAbortableAsync";
 import { formatINR } from "../utils/format";
-import type { CrisisSimulationResponse, Medicine, ScenarioPreset } from "../types";
+import type { CrisisSimulationResponse, ScenarioPreset } from "../types";
 
 export const CrisisTwinPage: React.FC = () => {
   const [scenarios, setScenarios] = useState<ScenarioPreset[]>([]);
-  const [medicines, setMedicines] = useState<Medicine[]>([]);
+  const { medicines } = useFacilitiesAndMedicines(false);
   const [scenarioId, setScenarioId] = useState<string>("SC02");
   const [medId, setMedId] = useState<string>("M001");
   const [delayDays, setDelayDays] = useState<number>(5);
@@ -21,12 +22,15 @@ export const CrisisTwinPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([apiFetch<ScenarioPreset[]>("/api/scenarios"), apiFetch<Medicine[]>("/api/medicines")])
-      .then(([s, m]) => {
-        setScenarios(s);
-        setMedicines(m);
+    const controller = new AbortController();
+    apiFetch<ScenarioPreset[]>("/api/scenarios", { signal: controller.signal })
+      .then((s) => {
+        if (!controller.signal.aborted) setScenarios(s);
       })
-      .catch(() => {});
+      .catch((e) => {
+        if (!isAbortError(e)) setError((prev) => prev || getErrorMessage(e, "Failed to load scenario presets"));
+      });
+    return () => controller.abort();
   }, []);
 
   const executeSimulation = useCallback(
@@ -182,22 +186,22 @@ export const CrisisTwinPage: React.FC = () => {
             <>
               <div className="grid sm:grid-cols-3 gap-4">
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-                  <div className="text-xs text-slate-500 font-semibold">Network Resilience Score (F049)</div>
-                  <div className="text-2xl font-bold text-teal-700 mt-1">{sim.impact_summary.network_resilience_score}/100</div>
-                  <div className="text-[10px] text-slate-500 mt-1">Not an externally validated clinical rating</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-semibold">Network Resilience Score (F049)</div>
+                  <div className="text-2xl font-bold text-teal-700 dark:text-teal-400 mt-1">{sim.impact_summary.network_resilience_score}/100</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">Not an externally validated clinical rating</div>
                 </div>
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-                  <div className="text-xs text-slate-500 font-semibold">Availability Improvement</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-semibold">Availability Improvement</div>
                   <div className="text-2xl font-bold mt-1">{sim.impact_summary.availability_index_before_pct}% &rarr; {sim.impact_summary.availability_index_after_pct}%</div>
-                  <div className="text-[11px] text-slate-500 mt-1">{sim.impact_summary.unmet_units_reduced} unmet units prevented</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{sim.impact_summary.unmet_units_reduced} unmet units prevented</div>
                 </div>
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-                  <div className="text-xs text-slate-500 font-semibold">Isolation &amp; Donor Safety</div>
-                  <div className="text-lg font-bold text-emerald-700 mt-1 flex items-center gap-1.5">
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-semibold">Isolation &amp; Donor Safety</div>
+                  <div className="text-lg font-bold text-emerald-700 dark:text-emerald-400 mt-1 flex items-center gap-1.5">
                     <ShieldCheck className="w-5 h-5" />
                     <span>{sim.impact_summary.donor_safety_violations} violations</span>
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-1 font-mono">{sim.run_id} • seed {sim.seed}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">{sim.run_id} • seed {sim.seed}</div>
                 </div>
               </div>
 
@@ -207,7 +211,7 @@ export const CrisisTwinPage: React.FC = () => {
                   6-Strategy Baseline &amp; Intervention Matrix
                 </h2>
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+                  <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase">
                     <tr>
                       <th className="py-2 pr-3">Strategy</th>
                       <th className="py-2 px-2">Fulfilment</th>
@@ -223,10 +227,10 @@ export const CrisisTwinPage: React.FC = () => {
                       <tr key={st.strategy} className={st.strategy === "combined" || st.strategy === "equity_combined" ? "bg-emerald-50/40 dark:bg-emerald-950/20 font-semibold" : ""}>
                         <td className="py-2 pr-3 uppercase font-bold">{st.strategy.replace("_", " ")}</td>
                         <td className="py-2 px-2 font-mono">{st.demand_fulfilment_rate_pct}%</td>
-                        <td className="py-2 px-2 font-mono text-red-600">{st.unmet_medicine_units}</td>
+                        <td className="py-2 px-2 font-mono text-red-600 dark:text-red-400">{st.unmet_medicine_units}</td>
                         <td className="py-2 px-2 font-mono">{st.stockout_facility_medicine_days}</td>
                         <td className="py-2 px-2 font-mono">{st.expired_medicine_units}</td>
-                        <td className="py-2 px-2 font-mono text-emerald-700">{st.medicine_units_rescued}</td>
+                        <td className="py-2 px-2 font-mono text-emerald-700 dark:text-emerald-400">{st.medicine_units_rescued}</td>
                         <td className="py-2 pl-2 font-mono">{formatINR(st.total_cost_inr)}</td>
                       </tr>
                     ))}

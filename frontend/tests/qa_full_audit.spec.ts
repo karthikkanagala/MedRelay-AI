@@ -27,6 +27,9 @@ async function loginAs(page: Page, username: string, password: string) {
 
 test("Independent QA Audit: Every page, button, filter, theme, language, and RBAC role", async ({ page }) => {
   test.setTimeout(180000);
+  const icon = await page.request.get("/favicon.svg");
+  expect(icon.status()).toBe(200);
+  expect(await icon.text()).toContain("<svg");
   const results: PageAudit[] = [];
   let currentConsole: string[] = [];
   let currentPageErrs: string[] = [];
@@ -40,7 +43,20 @@ test("Independent QA Audit: Every page, button, filter, theme, language, and RBA
     currentPageErrs.push(String(err));
   });
   page.on("requestfailed", (req) => {
-    currentReqFails.push(`${req.method()} ${req.url()} -> ${req.failure()?.errorText}`);
+    const errText = req.failure()?.errorText;
+    // Expected client-side AbortController cancellation (React StrictMode unmount or rapid filter change)
+    const url = new URL(req.url());
+    const isReadOnlyOptimizeAbort = req.method() === "POST" && url.pathname === "/api/redistribution/optimize"
+      && (req.postData()?.includes('"persist_proposals":false') ?? false);
+    const cancelledRead = errText === "net::ERR_ABORTED"
+      && url.origin === new URL(page.url()).origin
+      && (
+        (req.method() === "GET" && ((req.resourceType() === "fetch" && url.pathname.startsWith("/api/")) || url.pathname === "/favicon.svg"))
+        || isReadOnlyOptimizeAbort
+      );
+    if (!cancelledRead) {
+      currentReqFails.push(`${req.method()} ${req.url()} -> ${errText}`);
+    }
   });
   page.on("response", (res) => {
     if (res.status() >= 400) {
@@ -214,13 +230,13 @@ test("Independent QA Audit: Every page, button, filter, theme, language, and RBA
     await page.getByRole("link", { name: /Predictive Intelligence/i }).click();
     await expect(page.getByText("XGBoost Feature Attribution")).toBeVisible({ timeout: 15000 });
     await expect(page.getByText("Chronological Model Validation")).toBeVisible();
-    await page.getByRole("button", { name: /Risk Heatmap/i }).click();
+    await page.getByRole("tab", { name: /Risk Heatmap/i }).click();
     await expect(page.getByText(/15 Facilities × 30 Medicines/i)).toBeVisible({ timeout: 15000 });
-    await page.getByRole("button", { name: /Seasonal Demand/i }).click();
+    await page.getByRole("tab", { name: /Seasonal Demand/i }).click();
     await expect(page.getByText(/Only 1 year \(365 days\)/i)).toBeVisible({ timeout: 15000 });
-    await page.getByRole("button", { name: /Censored Demand/i }).click();
+    await page.getByRole("tab", { name: /Censored Demand/i }).click();
     await expect(page.getByText(/IMPUTED_ESTIMATE/i).first()).toBeVisible({ timeout: 15000 });
-    await page.getByRole("button", { name: /Model Monitoring/i }).click();
+    await page.getByRole("tab", { name: /Model Monitoring/i }).click();
     await expect(page.getByText(/Active Model:/i)).toBeVisible({ timeout: 15000 });
   });
 

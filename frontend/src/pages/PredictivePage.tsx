@@ -11,16 +11,16 @@ import {
   BarChart,
   Bar,
 } from "recharts";
-import { apiFetch } from "../api/client";
+import { apiFetch, getErrorMessage, isAbortError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { ErrorPanel, LoadingPanel, PageHeader, SeverityBadge } from "../components/Badges";
+import { RiskHeatmapTable } from "../components/predictive/RiskHeatmapTable";
+import { useFacilitiesAndMedicines } from "../hooks/useAbortableAsync";
 import { formatDateIN } from "../utils/format";
 import type {
   CensoredEstimationResponse,
-  Facility,
   ForecastExplainResponse,
   ForecastSeriesResponse,
-  Medicine,
   ModelEvaluationResponse,
   ModelMonitoringResponse,
   RiskHeatmapResponse,
@@ -33,8 +33,7 @@ type PredictiveTab = "forecast" | "heatmap" | "seasonal" | "censored" | "monitor
 export const PredictivePage: React.FC = () => {
   const { user } = useAuth();
   const [tab, setTab] = useState<PredictiveTab>("forecast");
-  const [facilities, setFacilities] = useState<Facility[]>([]);
-  const [medicines, setMedicines] = useState<Medicine[]>([]);
+  const { facilities, medicines, lookupError } = useFacilitiesAndMedicines(true);
   const [fid, setFid] = useState("F001");
   const [mid, setMid] = useState("M001");
   const [evalData, setEvalData] = useState<ModelEvaluationResponse | null>(null);
@@ -49,49 +48,73 @@ export const PredictivePage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([
-      apiFetch<Facility[]>("/api/facilities"),
-      apiFetch<Medicine[]>("/api/medicines"),
-      apiFetch<ModelEvaluationResponse>("/api/forecasts/model-evaluation"),
-    ])
-      .then(([f, m, ev]) => {
-        setFacilities(f);
-        setMedicines(m);
-        setEvalData(ev);
+    const controller = new AbortController();
+    apiFetch<ModelEvaluationResponse>("/api/forecasts/model-evaluation", { signal: controller.signal })
+      .then((ev) => {
+        if (!controller.signal.aborted) setEvalData(ev);
       })
-      .catch(() => {});
+      .catch((e) => {
+        if (!isAbortError(e)) setError(getErrorMessage(e, "Failed to load model evaluation"));
+      });
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
+    const opts = { signal: controller.signal };
+    let req: Promise<void>;
     if (tab === "forecast") {
-      Promise.all([
-        apiFetch<ForecastSeriesResponse>(`/api/forecasts/series?facility_id=${fid}&medicine_id=${mid}&days_back=45`),
-        apiFetch<ForecastExplainResponse>(`/api/forecasts/explain?facility_id=${fid}&medicine_id=${mid}`),
-      ])
-        .then(([s, ex]) => {
+      req = Promise.all([
+        apiFetch<ForecastSeriesResponse>(`/api/forecasts/series?facility_id=${fid}&medicine_id=${mid}&days_back=45`, opts),
+        apiFetch<ForecastExplainResponse>(`/api/forecasts/explain?facility_id=${fid}&medicine_id=${mid}`, opts),
+      ]).then(([s, ex]) => {
+        if (!controller.signal.aborted) {
           setSeriesData(s);
           setExplainData(ex);
-        })
-        .catch((e) => setError(e.message))
-        .finally(() => setLoading(false));
+        }
+      });
     } else if (tab === "heatmap") {
-      apiFetch<RiskHeatmapResponse>("/api/forecasts/heatmap").then(setHeatmapData).catch((e) => setError(e.message)).finally(() => setLoading(false));
+      req = apiFetch<RiskHeatmapResponse>("/api/forecasts/heatmap", opts).then((res) => {
+        if (!controller.signal.aborted) setHeatmapData(res);
+      });
     } else if (tab === "seasonal") {
-      apiFetch<SeasonalAnalysisResponse>(`/api/forecasts/seasonal?medicine_id=${mid}`).then(setSeasonalData).catch((e) => setError(e.message)).finally(() => setLoading(false));
+      req = apiFetch<SeasonalAnalysisResponse>(`/api/forecasts/seasonal?medicine_id=${mid}`, opts).then((res) => {
+        if (!controller.signal.aborted) setSeasonalData(res);
+      });
     } else if (tab === "censored") {
-      apiFetch<CensoredEstimationResponse>("/api/forecasts/censored-estimation?limit=45").then(setCensoredData).catch((e) => setError(e.message)).finally(() => setLoading(false));
+      req = apiFetch<CensoredEstimationResponse>("/api/forecasts/censored-estimation?limit=45", opts).then((res) => {
+        if (!controller.signal.aborted) setCensoredData(res);
+      });
     } else {
-      apiFetch<ModelMonitoringResponse>("/api/models/monitoring").then(setMonitorData).catch((e) => setError(e.message)).finally(() => setLoading(false));
+      req = apiFetch<ModelMonitoringResponse>("/api/models/monitoring", opts).then((res) => {
+        if (!controller.signal.aborted) setMonitorData(res);
+      });
     }
+
+    req
+      .catch((e) => {
+        if (!isAbortError(e)) setError(getErrorMessage(e, "Failed to compute predictive analytics"));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
   }, [tab, fid, mid]);
 
   const handleSafeRetrain = async () => {
     setRetrainMsg(null);
-    const res = await apiFetch<SafeRetrainResponse>("/api/models/safe-retrain", { method: "POST" });
-    setRetrainMsg(`${res.accepted ? "Accepted" : "Kept Existing"}: ${res.reason} (Val MAE: ${res.candidate_val_mae})`);
-    apiFetch<ModelMonitoringResponse>("/api/models/monitoring").then(setMonitorData).catch(() => {});
+    setError(null);
+    try {
+      const res = await apiFetch<SafeRetrainResponse>("/api/models/safe-retrain", { method: "POST" });
+      setRetrainMsg(`${res.accepted ? "Accepted" : "Kept Existing"}: ${res.reason} (Val MAE: ${res.candidate_val_mae})`);
+      const refreshed = await apiFetch<ModelMonitoringResponse>("/api/models/monitoring");
+      setMonitorData(refreshed);
+    } catch (e) {
+      setError(getErrorMessage(e, "Model retrain evaluation failed"));
+    }
   };
 
   return (
@@ -129,7 +152,7 @@ export const PredictivePage: React.FC = () => {
         }
       />
 
-      <div className="flex flex-wrap gap-2 mb-5">
+      <div role="tablist" aria-label="Predictive intelligence views" className="flex flex-wrap gap-2 mb-5">
         {([
           { id: "forecast", label: "Forecast & Feature Attribution" },
           { id: "heatmap", label: "Risk Heatmap (15×30)" },
@@ -138,6 +161,9 @@ export const PredictivePage: React.FC = () => {
           { id: "monitoring", label: "Model Monitoring (F080)" },
         ] as Array<{ id: PredictiveTab; label: string }>).map((t) => (
           <button
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
             key={t.id}
             onClick={() => setTab(t.id)}
             className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition ${
@@ -151,7 +177,7 @@ export const PredictivePage: React.FC = () => {
         ))}
       </div>
 
-      {error && <ErrorPanel message={error} />}
+      {(error || lookupError) && <ErrorPanel message={error || lookupError || ""} />}
       {loading && <LoadingPanel label="Computing predictive analytics..." />}
 
       {!loading && tab === "forecast" && seriesData && (
@@ -160,24 +186,24 @@ export const PredictivePage: React.FC = () => {
             <div className="grid lg:grid-cols-3 gap-5">
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
                 <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-bold uppercase text-slate-500">Stockout Risk</span>
+                  <span className="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">Stockout Risk</span>
                   <SeverityBadge severity={seriesData.alert.severity} />
                 </div>
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div>
-                    <div className="text-slate-500">14d Probability</div>
+                    <div className="text-slate-500 dark:text-slate-400">14d Probability</div>
                     <div className="text-xl font-bold">{Math.round(seriesData.alert.stockout_probability_14d * 100)}%</div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Countdown</div>
+                    <div className="text-slate-500 dark:text-slate-400">Countdown</div>
                     <div className="text-xl font-bold">{seriesData.alert.days_remaining.toFixed(1)}d</div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Usable / Reserve</div>
+                    <div className="text-slate-500 dark:text-slate-400">Usable / Reserve</div>
                     <div className="font-mono font-semibold">{seriesData.alert.usable_stock} / {seriesData.alert.reserve_qty}</div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Shortage Date</div>
+                    <div className="text-slate-500 dark:text-slate-400">Shortage Date</div>
                     <div className="font-mono font-semibold">{formatDateIN(seriesData.alert.expected_shortage_date)}</div>
                   </div>
                 </div>
@@ -190,7 +216,7 @@ export const PredictivePage: React.FC = () => {
                     <li key={i}>{f}</li>
                   ))}
                 </ul>
-                <p className="text-[11px] text-slate-500 mt-3">{seriesData.alert.root_lens.note}</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-3">{seriesData.alert.root_lens.note}</p>
               </div>
             </div>
           )}
@@ -221,7 +247,7 @@ export const PredictivePage: React.FC = () => {
                   <div key={g.feature} className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                     <div className="font-mono font-bold text-teal-700 dark:text-teal-400">{g.feature}</div>
                     <div className="mt-1">Importance: {(g.global_importance * 100).toFixed(1)}%</div>
-                    <div className="text-slate-500">Current: {g.current_value}</div>
+                    <div className="text-slate-500 dark:text-slate-400">Current: {g.current_value}</div>
                   </div>
                 ))}
               </div>
@@ -229,10 +255,11 @@ export const PredictivePage: React.FC = () => {
           )}
 
           {evalData && (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 overflow-x-auto">
-              <h2 className="text-sm font-bold mb-3">Chronological Model Validation (255d Train / 55d Val / 55d Test)</h2>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 overflow-x-auto"
+              role="region" aria-labelledby="model-validation-title" tabIndex={0}>
+              <h2 id="model-validation-title" className="text-sm font-bold mb-3">Chronological Model Validation (255d Train / 55d Val / 55d Test)</h2>
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase">
                   <tr>
                     <th className="py-2 pr-3">Model</th>
                     <th className="py-2 px-3">Val MAE</th>
@@ -259,56 +286,14 @@ export const PredictivePage: React.FC = () => {
       )}
 
       {!loading && tab === "heatmap" && heatmapData && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 overflow-x-auto">
-          <h2 className="text-sm font-bold mb-3">15 Facilities × 30 Medicines Predictive Shortage Risk Heatmap (F009)</h2>
-          <table className="text-[10px] border-collapse">
-            <thead>
-              <tr>
-                <th className="p-1.5 text-left sticky left-0 bg-white dark:bg-slate-900">Facility</th>
-                {heatmapData.medicines.map((m) => (
-                  <th key={m.medicine_id} className="p-1 font-mono" title={`${m.generic_name} ${m.strength}`}>
-                    {m.medicine_id}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {heatmapData.facilities.map((f) => (
-                <tr key={f.facility_id}>
-                  <td className="p-1.5 font-mono font-bold sticky left-0 bg-white dark:bg-slate-900" title={f.name}>
-                    {f.facility_id}
-                  </td>
-                  {heatmapData.medicines.map((m) => {
-                    const cell = heatmapData.cells.find((c) => c.facility_id === f.facility_id && c.medicine_id === m.medicine_id);
-                    const sev = cell?.severity || "LOW";
-                    const cls =
-                      sev === "CRITICAL"
-                        ? "bg-red-600 text-white"
-                        : sev === "HIGH"
-                        ? "bg-amber-400 text-slate-900"
-                        : sev === "MEDIUM"
-                        ? "bg-yellow-200 text-slate-900"
-                        : "bg-emerald-100 text-emerald-900";
-                    return (
-                      <td
-                        key={m.medicine_id}
-                        title={`${f.facility_id} / ${m.medicine_id}: ${sev} (${Math.round((cell?.stockout_probability_14d || 0) * 100)}%)`}
-                        onClick={() => {
-                          setFid(f.facility_id);
-                          setMid(m.medicine_id);
-                          setTab("forecast");
-                        }}
-                        className={`p-1 text-center font-mono border border-white dark:border-slate-900 cursor-pointer ${cls}`}
-                      >
-                        {Math.round((cell?.stockout_probability_14d || 0) * 100)}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <RiskHeatmapTable
+          heatmapData={heatmapData}
+          onSelectCell={(fId, mId) => {
+            setFid(fId);
+            setMid(mId);
+            setTab("forecast");
+          }}
+        />
       )}
 
       {!loading && tab === "seasonal" && seasonalData && (
@@ -318,15 +303,15 @@ export const PredictivePage: React.FC = () => {
           </div>
           <div className="grid sm:grid-cols-3 gap-4 text-xs">
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800">
-              <div className="text-slate-500">Weekday vs Weekend</div>
+              <div className="text-slate-500 dark:text-slate-400">Weekday vs Weekend</div>
               <div className="text-lg font-bold">{seasonalData.weekday_vs_weekend.weekday_mean} vs {seasonalData.weekday_vs_weekend.weekend_mean}/d</div>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800">
-              <div className="text-slate-500">Monsoon (Jun–Sep) Shift</div>
+              <div className="text-slate-500 dark:text-slate-400">Monsoon (Jun–Sep) Shift</div>
               <div className="text-lg font-bold">{seasonalData.monsoon_vs_non_monsoon.monsoon_shift_pct}%</div>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800">
-              <div className="text-slate-500">Observed Days</div>
+              <div className="text-slate-500 dark:text-slate-400">Observed Days</div>
               <div className="text-lg font-bold">{seasonalData.observed_days}</div>
             </div>
           </div>
@@ -352,7 +337,7 @@ export const PredictivePage: React.FC = () => {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+              <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase">
                 <tr>
                   <th className="py-2 pr-3">Date</th>
                   <th className="py-2 px-3">Facility / Medicine</th>
@@ -367,8 +352,8 @@ export const PredictivePage: React.FC = () => {
                     <td className="py-2 pr-3 font-mono">{formatDateIN(r.date)}</td>
                     <td className="py-2 px-3">{r.facility_id} ({r.medicine_id})</td>
                     <td className="py-2 px-3 font-mono">{r.observed_dispensed_qty}</td>
-                    <td className="py-2 px-3 font-mono font-bold text-teal-700">{r.imputed_requested_estimate}</td>
-                    <td className="py-2 pl-3 font-mono text-amber-700">{r.data_origin}</td>
+                    <td className="py-2 px-3 font-mono font-bold text-teal-700 dark:text-teal-400">{r.imputed_requested_estimate}</td>
+                    <td className="py-2 pl-3 font-mono text-amber-700 dark:text-amber-400">{r.data_origin}</td>
                   </tr>
                 ))}
               </tbody>
@@ -382,7 +367,7 @@ export const PredictivePage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-sm font-bold">Active Model: {monitorData.active_model_name}</div>
-              <div className="text-slate-500">Drift Status: {monitorData.drift_status} • Anomalies: {monitorData.recent_demand_anomalies}</div>
+              <div className="text-slate-500 dark:text-slate-400">Drift Status: {monitorData.drift_status} • Anomalies: {monitorData.recent_demand_anomalies}</div>
             </div>
             {user?.role === "admin" && (
               <button onClick={handleSafeRetrain} className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold">
@@ -391,7 +376,7 @@ export const PredictivePage: React.FC = () => {
             )}
           </div>
           {retrainMsg && <div className="p-3 rounded bg-teal-50 text-teal-900 font-semibold">{retrainMsg}</div>}
-          <div className="text-slate-500">{monitorData.retrain_gate_policy}</div>
+          <div className="text-slate-500 dark:text-slate-400">{monitorData.retrain_gate_policy}</div>
         </div>
       )}
     </div>

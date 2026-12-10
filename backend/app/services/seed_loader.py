@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import Session
 
 from backend.app.config import PROJECT_ROOT, settings
@@ -113,44 +113,7 @@ def reset_database(db: Session, confirm: bool = False) -> None:
     db.commit()
 
 
-def load_seed_dataset(
-    db: Session,
-    *,
-    seed_dir: Path | None = None,
-    force_reload: bool = False,
-    confirm_reset: bool = False,
-) -> Dict[str, Any]:
-    """Idempotently load the MedRelay AI seed CSVs into SQLite with full validation."""
-    Base.metadata.create_all(bind=engine)
-    target_dir = ensure_seed_files(seed_dir)
-    manifest = json.loads((target_dir / "manifest.json").read_text(encoding="utf-8"))
-
-    existing_facilities = db.scalar(select(func.count()).select_from(Facility)) or 0
-    existing_history = db.scalar(select(func.count()).select_from(HistoricalDemand)) or 0
-    existing_batches = db.scalar(select(func.count()).select_from(InventoryBatch)) or 0
-
-    if existing_facilities > 0 and existing_history > 0 and existing_batches > 0 and not force_reload:
-        users_created = seed_demo_users(db, rotate_unconfigured=settings.is_production)
-        db.commit()
-        return {
-            "status": "already_loaded",
-            "message": "Seed dataset already present; skipped duplicate import.",
-            "users_created": users_created,
-            "counts": {
-                "facilities": existing_facilities,
-                "medicines": db.scalar(select(func.count()).select_from(Medicine)) or 0,
-                "inventory_batches": existing_batches,
-                "daily_consumption": existing_history,
-            },
-            "as_of_date": manifest.get("as_of_date"),
-        }
-
-    if force_reload:
-        reset_database(db, confirm=confirm_reset)
-
-    counts: Dict[str, int] = {}
-
-    # 1. Facilities (two-pass for parent_facility_id integrity)
+def _load_reference_entities(db: Session, target_dir: Path, counts: Dict[str, int]) -> None:
     parent_links: list[tuple[str, str]] = []
     with (target_dir / "facilities.csv").open("r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
@@ -179,7 +142,6 @@ def load_seed_dataset(
             fac.parent_facility_id = pid
     db.flush()
 
-    # 2. Medicines
     with (target_dir / "medicines.csv").open("r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             db.add(
@@ -198,7 +160,6 @@ def load_seed_dataset(
             counts["medicines"] = counts.get("medicines", 0) + 1
     db.flush()
 
-    # 3. Suppliers & SupplierMedicines & DeliveryHistory
     with (target_dir / "suppliers.csv").open("r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             db.add(
@@ -241,7 +202,8 @@ def load_seed_dataset(
             )
             counts["supplier_delivery_history"] = counts.get("supplier_delivery_history", 0) + 1
 
-    # 4. Transport routes
+
+def _load_network_policies(db: Session, target_dir: Path, counts: Dict[str, int]) -> None:
     with (target_dir / "transport_routes.csv").open("r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             db.add(
@@ -260,7 +222,6 @@ def load_seed_dataset(
             )
             counts["transport_routes"] = counts.get("transport_routes", 0) + 1
 
-    # 5. Emergency reserves
     with (target_dir / "emergency_reserves.csv").open("r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             db.add(
@@ -273,7 +234,6 @@ def load_seed_dataset(
             )
             counts["emergency_reserves"] = counts.get("emergency_reserves", 0) + 1
 
-    # 6. Purchase orders
     with (target_dir / "purchase_orders.csv").open("r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             db.add(
@@ -290,7 +250,6 @@ def load_seed_dataset(
             )
             counts["purchase_orders"] = counts.get("purchase_orders", 0) + 1
 
-    # 7. Scenarios
     with (target_dir / "scenarios.csv").open("r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             db.add(
@@ -307,7 +266,13 @@ def load_seed_dataset(
             )
             counts["scenarios"] = counts.get("scenarios", 0) + 1
 
-    # 8. Inventory batches (opening physical ledger ONLY; never replay historical receipts)
+
+def _load_batches_and_history(
+    db: Session,
+    target_dir: Path,
+    manifest: Dict[str, Any],
+    counts: Dict[str, int],
+) -> None:
     sim_date = dt.date.fromisoformat(manifest.get("as_of_date", settings.simulation_date))
     batch_totals: dict[tuple[str, str], int] = {}
     with (target_dir / "inventory_batches.csv").open("r", encoding="utf-8") as f:
@@ -348,10 +313,11 @@ def load_seed_dataset(
                 }
             )
             counts["inventory_batches"] = counts.get("inventory_batches", 0) + 1
-    db.bulk_insert_mappings(InventoryBatch, batch_rows)
-    db.bulk_insert_mappings(InventoryTransaction, tx_rows)
+    if batch_rows:
+        db.execute(insert(InventoryBatch), batch_rows)
+    if tx_rows:
+        db.execute(insert(InventoryTransaction), tx_rows)
 
-    # 9. Historical daily consumption (164,250 rows) via bulk insert for speed
     hist_end = dt.date.fromisoformat(manifest["history_end"])
     last_closing: dict[tuple[str, str], int] = {}
     hist_mappings: list[dict[str, Any]] = []
@@ -391,23 +357,63 @@ def load_seed_dataset(
             )
             counts["daily_consumption"] = counts.get("daily_consumption", 0) + 1
             if len(hist_mappings) >= 10000:
-                db.bulk_insert_mappings(HistoricalDemand, hist_mappings)
+                db.execute(insert(HistoricalDemand), hist_mappings)
                 hist_mappings.clear()
         if hist_mappings:
-            db.bulk_insert_mappings(HistoricalDemand, hist_mappings)
+            db.execute(insert(HistoricalDemand), hist_mappings)
 
-    # Validate manifest row counts & final closing stock parity
+    for k, closing in last_closing.items():
+        batch_sum = batch_totals.get(k, 0)
+        if batch_sum != closing:
+            raise ValueError(f"Batch total mismatch for {k}: batches={batch_sum}, closing={closing}")
+
+
+def load_seed_dataset(
+    db: Session,
+    *,
+    seed_dir: Path | None = None,
+    force_reload: bool = False,
+    confirm_reset: bool = False,
+) -> Dict[str, Any]:
+    """Idempotently load the MedRelay AI seed CSVs into SQLite with full validation."""
+    Base.metadata.create_all(bind=engine)
+    target_dir = ensure_seed_files(seed_dir)
+    manifest = json.loads((target_dir / "manifest.json").read_text(encoding="utf-8"))
+
+    existing_facilities = db.scalar(select(func.count()).select_from(Facility)) or 0
+    existing_history = db.scalar(select(func.count()).select_from(HistoricalDemand)) or 0
+    existing_batches = db.scalar(select(func.count()).select_from(InventoryBatch)) or 0
+
+    if existing_facilities > 0 and existing_history > 0 and existing_batches > 0 and not force_reload:
+        users_created = seed_demo_users(db, rotate_unconfigured=settings.is_production)
+        db.commit()
+        return {
+            "status": "already_loaded",
+            "message": "Seed dataset already present; skipped duplicate import.",
+            "users_created": users_created,
+            "counts": {
+                "facilities": existing_facilities,
+                "medicines": db.scalar(select(func.count()).select_from(Medicine)) or 0,
+                "inventory_batches": existing_batches,
+                "daily_consumption": existing_history,
+            },
+            "as_of_date": manifest.get("as_of_date"),
+        }
+
+    if force_reload:
+        reset_database(db, confirm=confirm_reset)
+
+    counts: Dict[str, int] = {}
+    _load_reference_entities(db, target_dir, counts)
+    _load_network_policies(db, target_dir, counts)
+    _load_batches_and_history(db, target_dir, manifest, counts)
+
     expected_counts = manifest.get("row_counts", {})
     for key, exp in expected_counts.items():
         if key == "sample_import":
             continue
         if counts.get(key) != exp:
             raise ValueError(f"Manifest count mismatch for {key}: expected {exp}, got {counts.get(key)}")
-
-    for k, closing in last_closing.items():
-        batch_sum = batch_totals.get(k, 0)
-        if batch_sum != closing:
-            raise ValueError(f"Batch total mismatch for {k}: batches={batch_sum}, closing={closing}")
 
     users_created = seed_demo_users(db, rotate_unconfigured=settings.is_production)
     record_audit(

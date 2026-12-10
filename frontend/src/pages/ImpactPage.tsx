@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Download } from "lucide-react";
-import { apiFetch, getStoredToken } from "../api/client";
+import { apiFetch, getErrorMessage, getStoredToken, isAbortError } from "../api/client";
 import { ErrorPanel, LoadingPanel, PageHeader } from "../components/Badges";
 import { formatINR } from "../utils/format";
 import type { ImpactAnalyticsResponse } from "../types";
@@ -13,29 +13,45 @@ export const ImpactPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
     const q = scope ? `?medicine_id=${scope}` : "";
-    apiFetch<ImpactAnalyticsResponse>(`/api/impact/analytics${q}`)
-      .then(setData)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+    apiFetch<ImpactAnalyticsResponse>(`/api/impact/analytics${q}`, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setData(res);
+      })
+      .catch((e) => {
+        if (!isAbortError(e)) setError(getErrorMessage(e, "Failed to load impact analytics"));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [scope]);
 
   const downloadReport = async (fmt: "pdf" | "csv") => {
-    const token = getStoredToken();
-    const base = import.meta.env.VITE_API_BASE_URL || "";
-    const q = scope ? `?medicine_id=${scope}` : "";
-    const res = await fetch(`${base}/api/impact/export/${fmt}${q}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `medrelay-impact-${scope || "network"}.${fmt}`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setError(null);
+    try {
+      const token = getStoredToken();
+      const base = import.meta.env.VITE_API_BASE_URL || "";
+      const q = scope ? `?medicine_id=${scope}` : "";
+      const res = await fetch(`${base}/api/impact/export/${fmt}${q}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        throw new Error(`Export failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `medrelay-impact-${scope || "network"}.${fmt}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(getErrorMessage(e, `Unable to download ${fmt.toUpperCase()} report`));
+    }
   };
 
   const costData = data
@@ -82,26 +98,26 @@ export const ImpactPage: React.FC = () => {
         <>
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-              <div className="text-xs font-semibold uppercase text-slate-500">Availability Index</div>
-              <div className="text-2xl font-bold text-teal-700 mt-1">
+              <div className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Availability Index</div>
+              <div className="text-2xl font-bold text-teal-700 dark:text-teal-400 mt-1">
                 {data.impact_summary.availability_index_before_pct}% &rarr; {data.impact_summary.availability_index_after_pct}%
               </div>
-              <div className="text-xs text-slate-500 mt-1">{data.impact_summary.unmet_units_reduced} unmet units reduced</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{data.impact_summary.unmet_units_reduced} unmet units reduced</div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-              <div className="text-xs font-semibold uppercase text-slate-500">Stockout Days Prevented</div>
+              <div className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Stockout Days Prevented</div>
               <div className="text-2xl font-bold mt-1">{data.impact_summary.stockout_days_prevented}</div>
-              <div className="text-xs text-slate-500 mt-1">Network resilience: {data.impact_summary.network_resilience_score}/100</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">Network resilience: {data.impact_summary.network_resilience_score}/100</div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-              <div className="text-xs font-semibold uppercase text-slate-500">Expiry Rescued</div>
-              <div className="text-2xl font-bold text-emerald-700 mt-1">{data.impact_summary.medicine_units_rescued} u</div>
-              <div className="text-xs text-slate-500 mt-1">Inaction expiry loss: {formatINR(data.impact_summary.cost_of_inaction_expiry_inr)}</div>
+              <div className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Expiry Rescued</div>
+              <div className="text-2xl font-bold text-emerald-700 dark:text-emerald-400 mt-1">{data.impact_summary.medicine_units_rescued} u</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">Inaction expiry loss: {formatINR(data.impact_summary.cost_of_inaction_expiry_inr)}</div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-              <div className="text-xs font-semibold uppercase text-slate-500">Executed Transfers</div>
+              <div className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Executed Transfers</div>
               <div className="text-2xl font-bold mt-1">{data.executed_units_transferred} u</div>
-              <div className="text-xs text-slate-500 mt-1">Donor safety violations: {data.impact_summary.donor_safety_violations}</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">Donor safety violations: {data.impact_summary.donor_safety_violations}</div>
             </div>
           </div>
 

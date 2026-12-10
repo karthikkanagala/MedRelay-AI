@@ -37,24 +37,24 @@ export const ExpiryShieldPage: React.FC = () => {
       {medicine && <button onClick={() => setParams({})}>Showing matches for {medicine} at {facility} · Clear filter</button>}
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <div className="text-xs font-semibold text-slate-500 uppercase">Predicted Wastage (30d)</div>
-          <div className="text-2xl font-bold text-amber-700 mt-1">{data.total_predicted_wastage_units.toLocaleString("en-IN")} u</div>
-          <div className="text-xs text-slate-500 mt-1">{formatINR(data.total_predicted_wastage_inr)} at risk</div>
+          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Predicted Wastage (30d)</div>
+          <div className="text-2xl font-bold text-amber-700 dark:text-amber-400 mt-1">{data.total_predicted_wastage_units.toLocaleString("en-IN")} u</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{formatINR(data.total_predicted_wastage_inr)} at risk</div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <div className="text-xs font-semibold text-slate-500 uppercase">Projected rescuable units</div>
-          <div className="text-2xl font-bold text-emerald-700 mt-1">{(wpa.verified_rescuable_units || 0).toLocaleString("en-IN")} u</div>
-          <div className="text-xs text-slate-500 mt-1">{formatINR(wpa.verified_rescuable_inr)} ({wpa.wastage_reduction_pct}% of predicted waste)</div>
+          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Projected rescuable units</div>
+          <div className="text-2xl font-bold text-emerald-700 dark:text-emerald-400 mt-1">{(wpa.verified_rescuable_units || 0).toLocaleString("en-IN")} u</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{formatINR(wpa.verified_rescuable_inr)} ({wpa.wastage_reduction_pct}% of predicted waste)</div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <div className="text-xs font-semibold text-slate-500 uppercase">At-Risk Batches</div>
+          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">At-Risk Batches</div>
           <div className="text-2xl font-bold mt-1">{data.total_at_risk_batches}</div>
-          <div className="text-xs text-slate-500 mt-1">{data.ineligible_excluded_count} quarantined/recalled excluded</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{data.ineligible_excluded_count} quarantined/recalled excluded</div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <div className="text-xs font-semibold text-slate-500 uppercase">Primary Root Cause</div>
+          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Primary Root Cause</div>
           <div className="text-sm font-bold mt-1">Low Burn / Staggered Batches</div>
-          <div className="text-xs text-slate-500 mt-1">
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             Low burn: {data.root_cause_summary?.low_local_burn || 0} • Overstock: {data.root_cause_summary?.over_stocking_vs_demand || 0}
           </div>
         </div>
@@ -68,7 +68,7 @@ export const ExpiryShieldPage: React.FC = () => {
         </div>
         <div tabIndex={0} role="region" aria-label="Medicine rescue calendar table" className="overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500 rounded-lg">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+            <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase">
               <tr>
                 <th className="py-2 pr-3">Batch</th>
                 <th className="py-2 px-3">Facility / Medicine</th>
@@ -104,7 +104,7 @@ export const ExpiryShieldPage: React.FC = () => {
         </div>
         <div tabIndex={0} role="region" aria-label="Destination-verified rescue matches table" className="overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500 rounded-lg">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+            <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase">
               <tr>
                 <th className="py-2 pr-3">Source Batch</th>
                 <th className="py-2 px-3">Route</th>
@@ -118,10 +118,10 @@ export const ExpiryShieldPage: React.FC = () => {
               {data.rescue_matches.filter((m) => (!medicine || m.medicine_id === medicine) && (!facility || m.from_facility_id === facility)).slice(0, 20).map((m, i) => (
                 <tr key={i}>
                   <td className="py-2 pr-3 font-mono font-semibold">{m.batch_id}</td>
-                  <td className="py-2 px-3 font-semibold text-teal-700">{m.from_facility_id} &rarr; {m.to_facility_id}</td>
+                  <td className="py-2 px-3 font-semibold text-teal-700 dark:text-teal-400">{m.from_facility_id} &rarr; {m.to_facility_id}</td>
                   <td className="py-2 px-3">{m.medicine_name}</td>
                   <td className="py-2 px-3 font-mono">{m.remaining_shelf_life_on_arrival_days}d</td>
-                  <td className="py-2 px-3 font-mono font-bold text-emerald-700">{m.verified_rescuable_units} u</td>
+                  <td className="py-2 px-3 font-mono font-bold text-emerald-700 dark:text-emerald-400">{m.verified_rescuable_units} u</td>
                   <td className="py-2 pl-3 font-mono">{formatINR(m.potential_savings_inr)}</td>
                 </tr>
               ))}

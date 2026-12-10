@@ -80,7 +80,7 @@ def simulate_fefo_consumption(
 
         # Integer daily demand with remainder carry so fractional demand (e.g. 2.1/day) is accurate
         carry_frac += daily_float
-        need = int(math.floor(carry_frac + 1e-9))
+        need = math.floor(carry_frac + 1e-9)
         carry_frac -= need
 
         for b in pool:
@@ -105,6 +105,66 @@ def simulate_fefo_consumption(
     }
 
 
+def _collect_rescue_matches_for_batch(
+    *,
+    fid: str,
+    mid: str,
+    med: Medicine,
+    bres: Dict[str, Any],
+    facilities: Dict[str, Facility],
+    routes: Dict[Tuple[str, str], TransportRoute],
+    forecasts: Dict[Tuple[str, str], DemandForecast],
+    eligible_by_fm: Dict[Tuple[str, str], List[InventoryBatch]],
+    as_of: dt.date,
+) -> List[Dict[str, Any]]:
+    days_to_exp = (bres["expiry_date"] - as_of).days
+    waste_units = bres["expired_unused"]
+    matches: List[Dict[str, Any]] = []
+    for dest_fid, dest_fac in facilities.items():
+        if dest_fid == fid or not dest_fac.active:
+            continue
+        route = routes.get((fid, dest_fid))
+        if not route or not route.available or not route.authorized:
+            continue
+        if med.cold_chain_required and not route.cold_chain_capable:
+            continue
+        transit_days = max(1, math.ceil(route.travel_hours / 24.0))
+        remaining_shelf_at_arrival = days_to_exp - transit_days
+        if remaining_shelf_at_arrival < med.demo_min_shelf_life_days:
+            continue
+        dest_fc = forecasts.get((dest_fid, mid))
+        dest_daily = dest_fc.mean_daily_demand if dest_fc else 0.0
+        if dest_daily <= 0.05:
+            continue
+        earlier_qty = sum(
+            db_b.quantity - db_b.reserved_quantity
+            for db_b in eligible_by_fm.get((dest_fid, mid), [])
+            if db_b.expiry_date <= bres["expiry_date"]
+        )
+        dest_consumable_window = math.floor(dest_daily * max(0, remaining_shelf_at_arrival))
+        rescuable = min(waste_units, max(0, dest_consumable_window - earlier_qty), route.capacity_units)
+        if rescuable > 0:
+            matches.append(
+                {
+                    "batch_id": bres["batch_id"],
+                    "from_facility_id": fid,
+                    "to_facility_id": dest_fid,
+                    "to_facility_name": dest_fac.name,
+                    "medicine_id": mid,
+                    "medicine_name": f"{med.generic_name} {med.strength}",
+                    "expiry_date": bres["expiry_date"].isoformat(),
+                    "transit_days": transit_days,
+                    "remaining_shelf_life_on_arrival_days": remaining_shelf_at_arrival,
+                    "destination_earlier_expiring_qty": earlier_qty,
+                    "destination_daily_demand": round(dest_daily, 2),
+                    "verified_rescuable_units": rescuable,
+                    "potential_savings_inr": round(rescuable * med.unit_cost_inr, 2),
+                    "route_cost_inr": route.fixed_trip_cost_inr,
+                }
+            )
+    return matches
+
+
 def compute_expiry_shield_report(
     db: Session,
     sim_date: dt.date | None = None,
@@ -112,35 +172,24 @@ def compute_expiry_shield_report(
 ) -> Dict[str, Any]:
     """F021-F027: Track batch expiries, FEFO predicted wastage, and verified rescue matches."""
     as_of = sim_date or settings.sim_date
-
     facilities = {f.facility_id: f for f in db.scalars(select(Facility)).all()}
     medicines = {m.medicine_id: m for m in db.scalars(select(Medicine)).all()}
     all_batches = db.scalars(select(InventoryBatch)).all()
-    routes = {
-        (r.from_facility_id, r.to_facility_id): r
-        for r in db.scalars(select(TransportRoute)).all()
-    }
+    routes = {(r.from_facility_id, r.to_facility_id): r for r in db.scalars(select(TransportRoute)).all()}
     forecasts = {
         (f.facility_id, f.medicine_id): f
         for f in db.scalars(
-            select(DemandForecast).where(
-                DemandForecast.as_of_date == as_of,
-                DemandForecast.horizon_days == 30,
-            )
+            select(DemandForecast).where(DemandForecast.as_of_date == as_of, DemandForecast.horizon_days == 30)
         ).all()
     }
     pos_by_fm: Dict[Tuple[str, str], List[Tuple[dt.date, int]]] = {}
     for po in db.scalars(select(PurchaseOrder).where(PurchaseOrder.status == "confirmed")).all():
         if po.expected_arrival_date >= as_of:
-            pos_by_fm.setdefault((po.facility_id, po.medicine_id), []).append(
-                (po.expected_arrival_date, po.quantity)
-            )
+            pos_by_fm.setdefault((po.facility_id, po.medicine_id), []).append((po.expected_arrival_date, po.quantity))
 
     eligible_by_fm: Dict[Tuple[str, str], List[InventoryBatch]] = {}
     ineligible_batches: List[Dict[str, Any]] = []
-
     for b in all_batches:
-        avail = b.quantity - b.reserved_quantity
         if b.expiry_date <= as_of or b.quality_status != "usable":
             ineligible_batches.append(
                 {
@@ -153,13 +202,11 @@ def compute_expiry_shield_report(
                     "reason": "expired" if b.expiry_date <= as_of else f"quality_status={b.quality_status}",
                 }
             )
-        elif avail > 0:
+        elif (b.quantity - b.reserved_quantity) > 0:
             eligible_by_fm.setdefault((b.facility_id, b.medicine_id), []).append(b)
 
     at_risk_batches: List[Dict[str, Any]] = []
     rescue_matches: List[Dict[str, Any]] = []
-    fefo_by_fm: Dict[Tuple[str, str], Dict[str, Any]] = {}
-
     for (fid, mid), blist in eligible_by_fm.items():
         fc = forecasts.get((fid, mid))
         daily_d = fc.mean_daily_demand if fc else 1.0
@@ -170,15 +217,13 @@ def compute_expiry_shield_report(
             horizon_days=horizon_days,
             incoming_pos=pos_by_fm.get((fid, mid), []),
         )
-        fefo_by_fm[(fid, mid)] = sim
-        med = medicines[mid]
-        fac = facilities[fid]
+        med, fac = medicines[mid], facilities[fid]
         for bres in sim["batches"]:
-            if bres["expired_unused"] > 0:
-                days_to_exp = (bres["expiry_date"] - as_of).days
-                waste_units = bres["expired_unused"]
-                waste_cost = round(waste_units * med.unit_cost_inr, 2)
-                entry = {
+            if bres["expired_unused"] <= 0:
+                continue
+            waste_units = bres["expired_unused"]
+            at_risk_batches.append(
+                {
                     "batch_id": bres["batch_id"],
                     "facility_id": fid,
                     "facility_name": fac.name,
@@ -186,62 +231,26 @@ def compute_expiry_shield_report(
                     "medicine_name": f"{med.generic_name} {med.strength}",
                     "available_qty": bres["initial"],
                     "expiry_date": bres["expiry_date"].isoformat(),
-                    "days_to_expiry": days_to_exp,
+                    "days_to_expiry": (bres["expiry_date"] - as_of).days,
                     "local_daily_demand": round(daily_d, 2),
                     "predicted_consumed_before_expiry": bres["consumed"],
                     "predicted_wastage_units": waste_units,
-                    "predicted_wastage_cost_inr": waste_cost,
+                    "predicted_wastage_cost_inr": round(waste_units * med.unit_cost_inr, 2),
                 }
-                at_risk_batches.append(entry)
-
-                # Find destination facilities that can consume units BEFORE expiry (F024, F027)
-                for dest_fid, dest_fac in facilities.items():
-                    if dest_fid == fid or not dest_fac.active:
-                        continue
-                    route = routes.get((fid, dest_fid))
-                    if not route or not route.available or not route.authorized:
-                        continue
-                    if med.cold_chain_required and not route.cold_chain_capable:
-                        continue
-                    transit_days = max(1, math.ceil(route.travel_hours / 24.0))
-                    remaining_shelf_at_arrival = days_to_exp - transit_days
-                    if remaining_shelf_at_arrival < med.demo_min_shelf_life_days:
-                        continue
-
-                    dest_fc = forecasts.get((dest_fid, mid))
-                    dest_daily = dest_fc.mean_daily_demand if dest_fc else 0.0
-                    if dest_daily <= 0.05:
-                        continue
-
-                    # F027: Account for earlier-expiring stock already at destination
-                    dest_batches = [
-                        (db_b.batch_id, db_b.expiry_date, db_b.quantity - db_b.reserved_quantity)
-                        for db_b in eligible_by_fm.get((dest_fid, mid), [])
-                        if db_b.expiry_date <= bres["expiry_date"]
-                    ]
-                    earlier_qty = sum(q for _, _, q in dest_batches)
-                    dest_consumable_window = int(math.floor(dest_daily * max(0, days_to_exp - transit_days)))
-                    net_absorbable = max(0, dest_consumable_window - earlier_qty)
-                    rescuable = min(waste_units, net_absorbable, route.capacity_units)
-                    if rescuable > 0:
-                        rescue_matches.append(
-                            {
-                                "batch_id": bres["batch_id"],
-                                "from_facility_id": fid,
-                                "to_facility_id": dest_fid,
-                                "to_facility_name": dest_fac.name,
-                                "medicine_id": mid,
-                                "medicine_name": f"{med.generic_name} {med.strength}",
-                                "expiry_date": bres["expiry_date"].isoformat(),
-                                "transit_days": transit_days,
-                                "remaining_shelf_life_on_arrival_days": remaining_shelf_at_arrival,
-                                "destination_earlier_expiring_qty": earlier_qty,
-                                "destination_daily_demand": round(dest_daily, 2),
-                                "verified_rescuable_units": rescuable,
-                                "potential_savings_inr": round(rescuable * med.unit_cost_inr, 2),
-                                "route_cost_inr": route.fixed_trip_cost_inr,
-                            }
-                        )
+            )
+            rescue_matches.extend(
+                _collect_rescue_matches_for_batch(
+                    fid=fid,
+                    mid=mid,
+                    med=med,
+                    bres=bres,
+                    facilities=facilities,
+                    routes=routes,
+                    forecasts=forecasts,
+                    eligible_by_fm=eligible_by_fm,
+                    as_of=as_of,
+                )
+            )
 
     at_risk_batches.sort(key=lambda x: (-x["predicted_wastage_units"], x["days_to_expiry"]))
     rescue_matches.sort(key=lambda x: (-x["verified_rescuable_units"], x["route_cost_inr"]))
@@ -259,29 +268,15 @@ def compute_expiry_shield_report(
     }
 
 
-def compute_advanced_expiry_intelligence(
-    db: Session,
-    sim_date: dt.date | None = None,
-    horizon_days: int = 30,
-) -> Dict[str, Any]:
-    """F025, F026, F028, F029, F030: Expiry heatmap, rescue calendar, root-cause diagnosis & waste prevention analytics."""
-    as_of = sim_date or settings.sim_date
-    base = compute_expiry_shield_report(db, sim_date=as_of, horizon_days=horizon_days)
-    medicines = {m.medicine_id: m for m in db.scalars(select(Medicine)).all()}
-
-    # F025: Expiry risk heatmap by (facility_id, medicine_id)
+def _build_heatmap_and_calendar(
+    base: Dict[str, Any],
+    medicines: Dict[str, Medicine],
+    multi_batch_fm: Dict[Tuple[str, str], int],
+    as_of: dt.date,
+) -> Tuple[Dict[Tuple[str, str], Dict[str, Any]], List[Dict[str, Any]], Dict[str, int]]:
     heatmap_cells: Dict[Tuple[str, str], Dict[str, Any]] = {}
-    # F028: Rescue calendar (latest feasible rescue date)
     rescue_calendar: List[Dict[str, Any]] = []
-    # F029: Root-cause intelligence
     root_causes: Dict[str, int] = {"over_stocking_vs_demand": 0, "rotation_order_or_short_shelf_life": 0, "low_local_burn": 0}
-
-    all_batches = db.scalars(select(InventoryBatch)).all()
-    multi_batch_fm: Dict[Tuple[str, str], int] = {}
-    for b in all_batches:
-        if b.quality_status == "usable" and b.expiry_date > as_of:
-            multi_batch_fm[(b.facility_id, b.medicine_id)] = multi_batch_fm.get((b.facility_id, b.medicine_id), 0) + 1
-
     for rb in base["at_risk_batches"]:
         key = (rb["facility_id"], rb["medicine_id"])
         cell = heatmap_cells.setdefault(
@@ -302,9 +297,7 @@ def compute_advanced_expiry_intelligence(
             cell["earliest_expiry"] = rb["expiry_date"]
 
         med = medicines[rb["medicine_id"]]
-        exp_d = dt.date.fromisoformat(rb["expiry_date"])
-        # Conservative 1-day transit + min_shelf_life_days buffer
-        latest_dispatch = exp_d - dt.timedelta(days=med.demo_min_shelf_life_days + 1)
+        latest_dispatch = dt.date.fromisoformat(rb["expiry_date"]) - dt.timedelta(days=med.demo_min_shelf_life_days + 1)
         if rb["local_daily_demand"] <= 3.0:
             cause = "Low local daily consumption relative to batch size"
             root_causes["low_local_burn"] += 1
@@ -330,42 +323,50 @@ def compute_advanced_expiry_intelligence(
                 "likely_root_cause": cause,
             }
         )
-
     rescue_calendar.sort(key=lambda x: x["days_until_rescue_deadline"])
+    return heatmap_cells, rescue_calendar, root_causes
 
-    # Allocate finite destination demand and route capacity across all candidate lots.
-    # Allocate lots in expiry order and reserve daily consumption slots at each destination.
-    routes = {(r.from_facility_id, r.to_facility_id): r for r in db.scalars(select(TransportRoute))}
-    stock = {}
-    for batch in all_batches:
-        if batch.quality_status == "usable" and batch.expiry_date > as_of:
-            stock.setdefault((batch.facility_id, batch.medicine_id), []).append(batch)
-    incoming = {}
-    for po in db.scalars(select(PurchaseOrder).where(PurchaseOrder.status == "confirmed")):
-        incoming.setdefault((po.facility_id, po.medicine_id), []).append(po)
-    reserve = {(r.facility_id, r.medicine_id): r.reserve_qty for r in db.scalars(select(EmergencyReserve))}
-    forecast = {(f.facility_id, f.medicine_id): f.mean_daily_demand for f in db.scalars(
-        select(DemandForecast).where(DemandForecast.as_of_date == as_of, DemandForecast.horizon_days == 30))}
-    donor_capacity = {}
-    deliveries = {}
-    used_capacity = {}
-    demand_used = {}
-    rescued = {}
-    plan = []
+
+def _allocate_rescue_plan(
+    *,
+    base: Dict[str, Any],
+    stock: Dict[Tuple[str, str], List[InventoryBatch]],
+    incoming: Dict[Tuple[str, str], List[PurchaseOrder]],
+    reserve: Dict[Tuple[str, str], int],
+    forecast: Dict[Tuple[str, str], float],
+    routes: Dict[Tuple[str, str], TransportRoute],
+    as_of: dt.date,
+) -> Tuple[List[Dict[str, Any]], Dict[str, int], Dict[Tuple[str, str], List[Tuple[int, str, dt.date, int]]]]:
+    donor_capacity: Dict[Tuple[str, str], int] = {}
+    deliveries: Dict[Tuple[str, str], List[Tuple[int, str, dt.date, int]]] = {}
+    used_capacity: Dict[Tuple[str, str], int] = {}
+    demand_used: Dict[Tuple[str, str, int], int] = {}
+    rescued: Dict[str, int] = {}
+    plan: List[Dict[str, Any]] = []
     risk = {r["batch_id"]: r for r in base["at_risk_batches"]}
-    for match in sorted(base["rescue_matches"], key=lambda m: (m["expiry_date"], -m["verified_rescuable_units"], m["route_cost_inr"])):
-        bid = match["batch_id"]
-        dst = match["to_facility_id"]
-        mid = match["medicine_id"]
+    ordered_matches = sorted(
+        base["rescue_matches"],
+        key=lambda m: (m["expiry_date"], -m["verified_rescuable_units"], m["route_cost_inr"]),
+    )
+    for match in ordered_matches:
+        bid, dst, mid = match["batch_id"], match["to_facility_id"], match["medicine_id"]
         pair = (match["from_facility_id"], dst)
         donor = (pair[0], mid)
         if donor not in donor_capacity:
             donor_capacity[donor], _ = _compute_safe_surplus_for_facility(
-                stock.get(donor, []), reserve.get(donor, 0), forecast.get(donor, 1.0),
-                incoming.get(donor, []), as_of, protection_days=max(settings.donor_protection_days, 14))
-        available = min(donor_capacity[donor], risk[bid]["predicted_wastage_units"] - rescued.get(bid, 0),
-                        routes[pair].capacity_units - used_capacity.get(pair, 0),
-                        match["verified_rescuable_units"])
+                stock.get(donor, []),
+                reserve.get(donor, 0),
+                forecast.get(donor, 1.0),
+                incoming.get(donor, []),
+                as_of,
+                protection_days=max(settings.donor_protection_days, 14),
+            )
+        available = min(
+            donor_capacity[donor],
+            risk[bid]["predicted_wastage_units"] - rescued.get(bid, 0),
+            routes[pair].capacity_units - used_capacity.get(pair, 0),
+            match["verified_rescuable_units"],
+        )
         if available <= 0:
             continue
         expiry_day = (dt.date.fromisoformat(match["expiry_date"]) - as_of).days
@@ -385,25 +386,65 @@ def compute_advanced_expiry_intelligence(
                 break
         if transferred:
             donor_capacity[donor] -= transferred
-            deliveries.setdefault((dst, mid), []).append((match["transit_days"], bid,
-                dt.date.fromisoformat(match["expiry_date"]), transferred))
+            deliveries.setdefault((dst, mid), []).append(
+                (match["transit_days"], bid, dt.date.fromisoformat(match["expiry_date"]), transferred)
+            )
             rescued[bid] = rescued.get(bid, 0) + transferred
             used_capacity[pair] = used_capacity.get(pair, 0) + transferred
             plan.append({"batch_id": bid, "to_facility_id": dst, "projected_units": transferred})
-    # Replay FEFO with all dispatched and arriving lots together, including existing POs.
+    return plan, rescued, deliveries
+
+
+def compute_advanced_expiry_intelligence(
+    db: Session,
+    sim_date: dt.date | None = None,
+    horizon_days: int = 30,
+) -> Dict[str, Any]:
+    """F025, F026, F028, F029, F030: Expiry heatmap, rescue calendar, root-cause diagnosis & waste prevention analytics."""
+    as_of = sim_date or settings.sim_date
+    base = compute_expiry_shield_report(db, sim_date=as_of, horizon_days=horizon_days)
+    medicines = {m.medicine_id: m for m in db.scalars(select(Medicine)).all()}
+    all_batches = db.scalars(select(InventoryBatch)).all()
+
+    multi_batch_fm: Dict[Tuple[str, str], int] = {}
+    stock: Dict[Tuple[str, str], List[InventoryBatch]] = {}
+    for b in all_batches:
+        if b.quality_status == "usable" and b.expiry_date > as_of:
+            multi_batch_fm[(b.facility_id, b.medicine_id)] = multi_batch_fm.get((b.facility_id, b.medicine_id), 0) + 1
+            stock.setdefault((b.facility_id, b.medicine_id), []).append(b)
+
+    heatmap_cells, rescue_calendar, root_causes = _build_heatmap_and_calendar(base, medicines, multi_batch_fm, as_of)
+
+    routes = {(r.from_facility_id, r.to_facility_id): r for r in db.scalars(select(TransportRoute))}
+    incoming: Dict[Tuple[str, str], List[PurchaseOrder]] = {}
+    for po in db.scalars(select(PurchaseOrder).where(PurchaseOrder.status == "confirmed")):
+        incoming.setdefault((po.facility_id, po.medicine_id), []).append(po)
+    reserve = {(r.facility_id, r.medicine_id): r.reserve_qty for r in db.scalars(select(EmergencyReserve))}
+    forecast = {
+        (f.facility_id, f.medicine_id): f.mean_daily_demand
+        for f in db.scalars(select(DemandForecast).where(DemandForecast.as_of_date == as_of, DemandForecast.horizon_days == 30))
+    }
+    plan, rescued, deliveries = _allocate_rescue_plan(
+        base=base, stock=stock, incoming=incoming, reserve=reserve, forecast=forecast, routes=routes, as_of=as_of
+    )
+
     residual_units = 0
     residual_cost = 0.0
     for key in stock.keys() | deliveries.keys():
-        batches = [(b.batch_id, b.expiry_date, b.quantity - b.reserved_quantity - rescued.get(b.batch_id, 0))
-                   for b in stock.get(key, [])]
-        replay = simulate_fefo_consumption(batches, forecast.get(key, 1.0), as_of, horizon_days,
-                    [(po.expected_arrival_date, po.quantity) for po in incoming.get(key, [])],
-                    deliveries.get(key, []))
+        batches = [(b.batch_id, b.expiry_date, b.quantity - b.reserved_quantity - rescued.get(b.batch_id, 0)) for b in stock.get(key, [])]
+        replay = simulate_fefo_consumption(
+            batches,
+            forecast.get(key, 1.0),
+            as_of,
+            horizon_days,
+            [(po.expected_arrival_date, po.quantity) for po in incoming.get(key, [])],
+            deliveries.get(key, []),
+        )
         residual_units += replay["total_expired"]
         residual_cost += replay["total_expired"] * medicines[key[1]].unit_cost_inr
+
     total_rescuable_units = base["total_predicted_wastage_units"] - residual_units
     total_rescuable_inr = base["total_predicted_wastage_inr"] - residual_cost
-
     return {
         **base,
         "projected_rescue_plan": plan,
@@ -416,8 +457,6 @@ def compute_advanced_expiry_intelligence(
             "verified_rescuable_units": total_rescuable_units,
             "verified_rescuable_inr": round(total_rescuable_inr, 2),
             "post_rescue_residual_wastage_units": max(0, base["total_predicted_wastage_units"] - total_rescuable_units),
-            "wastage_reduction_pct": round(
-                (total_rescuable_units / max(1, base["total_predicted_wastage_units"])) * 100.0, 2
-            ),
+            "wastage_reduction_pct": round((total_rescuable_units / max(1, base["total_predicted_wastage_units"])) * 100.0, 2),
         },
     }

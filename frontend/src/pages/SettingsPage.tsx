@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { Play, RotateCcw, Sparkles } from "lucide-react";
-import { apiFetch } from "../api/client";
+import { apiFetch, getErrorMessage } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import { PageHeader } from "../components/Badges";
+import { ErrorPanel, PageHeader } from "../components/Badges";
 import type { OrchestrationResponse } from "../types";
 
 const DEMO_STEPS = [
@@ -29,12 +29,15 @@ export const SettingsPage: React.FC = () => {
 
   const runPipeline = async () => {
     setBusy(true);
+    setResetErr(null);
     try {
       const res = await apiFetch<OrchestrationResponse>("/api/orchestrate", {
         method: "POST",
         body: JSON.stringify({ medicine_id: "M001", persist_proposals: false }),
       });
       setOrchResult(res);
+    } catch (err) {
+      setResetErr(getErrorMessage(err, "Unable to run end-to-end pipeline"));
     } finally {
       setBusy(false);
     }
@@ -66,6 +69,8 @@ export const SettingsPage: React.FC = () => {
         subtitle="3–5 minute M001 Oral Rehydration Salts walkthrough, 12-stage intelligence pipeline, and explicit demo reset"
       />
 
+      {resetErr && <ErrorPanel message={resetErr} />}
+
       {/* Pipeline Orchestrator */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -74,7 +79,7 @@ export const SettingsPage: React.FC = () => {
               <Sparkles className="w-4 h-4 text-teal-600" />
               Automatic 12-Stage Intelligence Pipeline (F100)
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               Automates validation, prediction, optimization, fairness, impact &amp; safety checks; never auto-approves transfers.
             </p>
           </div>
@@ -139,7 +144,7 @@ export const SettingsPage: React.FC = () => {
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Demo Snapshot</span>
           </button>
-          {resetMsg && <div className="text-xs font-bold text-emerald-700">{resetMsg}</div>}
+          {resetMsg && <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">{resetMsg}</div>}
           {resetErr && <div className="text-xs font-bold text-red-700 dark:text-red-300">{resetErr}</div>}
         </div>
       )}

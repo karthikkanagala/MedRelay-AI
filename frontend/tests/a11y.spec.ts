@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 const AUTH_ROUTES = [
@@ -20,6 +20,38 @@ const AUTH_ROUTES = [
   "/settings",
 ];
 
+async function scanPage(page: Page, label: string) {
+  await page.waitForFunction(() => {
+    const main = document.querySelector("main");
+    return !main || getComputedStyle(main).opacity === "1";
+  });
+  const result = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+    .analyze();
+  const issues = result.violations.flatMap((rule) =>
+    rule.nodes.map((node) => ({ rule: rule.id, target: node.target, detail: node.failureSummary }))
+  );
+  expect.soft(issues, label).toEqual([]);
+}
+
+for (const [theme, width] of [["dark", 1280], ["light", 375], ["dark", 375]] as const) {
+  test(`All routes are accessible in ${theme} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript((mode) => localStorage.setItem("medrelay_theme", mode), theme);
+    for (const route of ["/", "/login", ...AUTH_ROUTES]) {
+      await page.goto(route, { waitUntil: "networkidle" });
+      expect(new URL(page.url()).pathname).toBe(route);
+      expect(await page.locator("html").evaluate((el) => el.classList.contains("dark"))).toBe(theme === "dark");
+      await scanPage(page, `${theme} ${width}px ${route}`);
+      if (route === "/login") {
+        await page.getByRole("button", { name: /Launch Interactive Demo/i }).click();
+        await expect(page).toHaveURL(/\/command-centre/);
+      }
+    }
+  });
+}
+
 test("Accessibility (axe-core WCAG 2.2 AA), keyboard navigation, and responsive checks", async ({ page }) => {
   test.setTimeout(180000);
   const consoleErrors: string[] = [];
@@ -30,16 +62,7 @@ test("Accessibility (axe-core WCAG 2.2 AA), keyboard navigation, and responsive 
   });
   page.on("pageerror", (err) => pageErrors.push(String(err)));
 
-  const scan = async (label: string) => {
-    await page.waitForFunction(() => {
-      const m = document.querySelector("main");
-      return !m || getComputedStyle(m).opacity === "1";
-    });
-    const res = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-      .analyze();
-    expect(res.violations, `${label} had axe violations`).toEqual([]);
-  };
+  const scan = (label: string) => scanPage(page, label);
 
   // Landing & Login (Desktop Light)
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -62,14 +85,37 @@ test("Accessibility (axe-core WCAG 2.2 AA), keyboard navigation, and responsive 
     await scan(`${route} (Desktop Light)`);
   }
 
-  // Keyboard modal behavior & focus restoration (Ctrl+K -> dialog -> Escape)
+  // Keyboard modal behavior, Tab focus trap & focus restoration (Ctrl+K -> Tab -> Escape)
   await page.goto("/command-centre", { waitUntil: "networkidle" });
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
+  await page.keyboard.press("Tab");
+  const activeInsideDialog = await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')));
+  expect(activeInsideDialog).toBe(true);
   await scan("Command Palette Modal (Desktop Light)");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+
+  // Keyboard activation on PredictivePage RiskHeatmapTable cell button switches back to Forecast tab
+  await page.goto("/predictive", { waitUntil: "networkidle" });
+  const heatmapTab = page.getByRole("tab", { name: /Risk Heatmap/i });
+  await heatmapTab.click();
+  const cellBtn = page.getByRole("button", { name: /F001 M001:.*Inspect forecast/i });
+  await expect(cellBtn).toBeVisible({ timeout: 15000 });
+  await cellBtn.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("XGBoost Feature Attribution")).toBeVisible({ timeout: 15000 });
+
+  // Mobile navigation drawer dialog + Escape focus restoration
+  await page.setViewportSize({ width: 375, height: 812 });
+  const openNavBtn = page.getByRole("button", { name: /Open navigation/i });
+  await openNavBtn.click();
+  await expect(page.getByRole("dialog", { name: /Mobile navigation/i })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: /Mobile navigation/i })).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/command-centre", { waitUntil: "networkidle" });
 
   // Dark theme verification
   await page.getByRole("button", { name: "Toggle color theme" }).click();

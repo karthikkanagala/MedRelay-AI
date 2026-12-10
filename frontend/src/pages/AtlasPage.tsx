@@ -66,18 +66,18 @@ export const AtlasPage: React.FC = () => {
       {outcome && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 grid sm:grid-cols-3 gap-4">
           <div>
-            <div className="text-xs text-slate-500">Monte Carlo Baseline Unmet (M001, 14d)</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Monte Carlo Baseline Unmet (M001, 14d)</div>
             <div className="text-xl font-bold">{outcome.predicted_14d_unmet_baseline} u</div>
           </div>
           <div>
-            <div className="text-xs text-slate-500">Simulated No-Action Unmet (14d)</div>
-            <div className="text-xl font-bold text-red-600">{outcome.simulated_14d_no_action_unmet} u</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Simulated No-Action Unmet (14d)</div>
+            <div className="text-xl font-bold text-red-600 dark:text-red-400">{outcome.simulated_14d_no_action_unmet} u</div>
           </div>
           <div>
-            <div className="text-xs text-slate-500">Simulated Combined Unmet (14d)</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Simulated Combined Unmet (14d)</div>
             <div className="text-xl font-bold text-emerald-700 dark:text-emerald-400">{outcome.simulated_14d_combined_unmet} u</div>
           </div>
-          <div className="sm:col-span-3 text-xs text-slate-500">{outcome.calibration_note}</div>
+          <div className="sm:col-span-3 text-xs text-slate-500 dark:text-slate-400">{outcome.calibration_note}</div>
         </div>
       )}
 
@@ -99,7 +99,7 @@ export const AtlasPage: React.FC = () => {
       <div tabIndex={0} role="region" aria-label="Facility shortage history table" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500">
         <h2 className="text-sm font-bold mb-3">Facility Shortage History &amp; Rural Access</h2>
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+          <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase">
             <tr>
               <th className="py-2 pr-3">Facility</th>
               <th className="py-2 px-3">Area / Access</th>
@@ -115,7 +115,7 @@ export const AtlasPage: React.FC = () => {
                 <td className="py-2 px-3">{f.area_type} ({f.access_difficulty_score}/100)</td>
                 <td className="py-2 px-3 font-mono">{f.stockout_events}</td>
                 <td className="py-2 px-3 font-mono">{f.known_unmet_units} u</td>
-                <td className="py-2 pl-3 font-mono text-amber-700">{f.censored_events}</td>
+                <td className="py-2 pl-3 font-mono text-amber-700 dark:text-amber-400">{f.censored_events}</td>
               </tr>
             ))}
           </tbody>

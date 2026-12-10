@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bot, Send, ShieldCheck, Wrench } from "lucide-react";
-import { apiFetch } from "../api/client";
+import { apiFetch, getErrorMessage, isAbortError } from "../api/client";
 import { PageHeader } from "../components/Badges";
 import { useThemeLang } from "../context/ThemeLanguageContext";
 
@@ -46,7 +46,15 @@ export const CopilotPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    apiFetch<CopilotStatus>("/api/copilot/status").then(setStatus).catch(() => {});
+    const controller = new AbortController();
+    apiFetch<CopilotStatus>("/api/copilot/status", { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setStatus(res);
+      })
+      .catch((e) => {
+        if (!isAbortError(e)) setError((prev) => prev || getErrorMessage(e, "Unable to fetch Copilot status"));
+      });
+    return () => controller.abort();
   }, []);
 
   const ask = async (qText: string) => {
@@ -117,7 +125,7 @@ export const CopilotPage: React.FC = () => {
               </button>
             ))}
           </div>
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
             Security policy: Copilot cannot approve transfers, modify inventory, place POs, or bypass safety checks.
           </div>
         </div>
@@ -125,7 +133,7 @@ export const CopilotPage: React.FC = () => {
         <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col min-h-[540px]">
           <div className="flex-1 space-y-4 overflow-y-auto mb-4">
             {turns.length === 0 && (
-              <div className="text-center py-16 text-slate-500 text-sm">
+              <div className="text-center py-16 text-slate-500 dark:text-slate-400 text-sm">
                 <Bot className="w-10 h-10 mx-auto mb-3 text-teal-600" />
                 Ask a supply question or click a prompt on the left. Every answer executes real backend tools.
               </div>
@@ -171,8 +179,8 @@ export const CopilotPage: React.FC = () => {
                 )}
               </div>
             ))}
-            {loading && <div className="text-xs text-teal-700 font-semibold">Executing validated backend tools...</div>}
-            {error && <div className="text-xs text-red-600 font-semibold">{error}</div>}
+            {loading && <div className="text-xs text-teal-700 dark:text-teal-400 font-semibold">Executing validated backend tools...</div>}
+            {error && <div className="text-xs text-red-600 dark:text-red-400 font-semibold">{error}</div>}
           </div>
 
           <form

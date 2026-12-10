@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { Scale } from "lucide-react";
-import { apiFetch } from "../api/client";
+import { apiFetch, getErrorMessage, isAbortError } from "../api/client";
 import { ErrorPanel, LoadingPanel, PageHeader } from "../components/Badges";
+import { useFacilitiesAndMedicines } from "../hooks/useAbortableAsync";
 import { formatINR } from "../utils/format";
-import type { Medicine } from "../types";
 
 interface PolicyResult {
   policy: string;
@@ -36,24 +36,32 @@ interface EquityResponse {
 }
 
 export const EquityPage: React.FC = () => {
-  const [medicines, setMedicines] = useState<Medicine[]>([]);
+  const { medicines, lookupError } = useFacilitiesAndMedicines(false);
   const [medId, setMedId] = useState("M001");
   const [data, setData] = useState<EquityResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    apiFetch<Medicine[]>("/api/medicines").then(setMedicines).catch(() => {});
-  }, []);
-
-  useEffect(() => {
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
-    apiFetch<EquityResponse>(`/api/equity/compare?medicine_id=${medId}`)
-      .then(setData)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+    apiFetch<EquityResponse>(`/api/equity/compare?medicine_id=${medId}`, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setData(res);
+      })
+      .catch((e) => {
+        if (!isAbortError(e)) setError(getErrorMessage(e, "Failed to load equity comparison"));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [medId]);
+
+  if (lookupError && !error) {
+    setError(lookupError);
+  }
 
   return (
     <div>
@@ -96,27 +104,27 @@ export const EquityPage: React.FC = () => {
                   </div>
                   <dl className="space-y-2 text-xs">
                     <div className="flex justify-between">
-                      <dt className="text-slate-500">Allocated / Need</dt>
+                      <dt className="text-slate-500 dark:text-slate-400">Allocated / Need</dt>
                       <dd className="font-mono font-bold">{p.total_allocated_units} / {p.total_need_units} u</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="text-slate-500">Transport Cost</dt>
+                      <dt className="text-slate-500 dark:text-slate-400">Transport Cost</dt>
                       <dd className="font-mono font-semibold">{formatINR(p.total_transport_cost_inr)}</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="text-slate-500">Worst-Facility Fulfilment</dt>
+                      <dt className="text-slate-500 dark:text-slate-400">Worst-Facility Fulfilment</dt>
                       <dd className="font-mono font-bold text-teal-700 dark:text-teal-400">{p.worst_facility_fulfilment_pct}%</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="text-slate-500">Fairness Score</dt>
+                      <dt className="text-slate-500 dark:text-slate-400">Fairness Score</dt>
                       <dd className="font-mono font-bold">{p.fairness_score}%</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="text-slate-500">Estimated Transport CO₂</dt>
+                      <dt className="text-slate-500 dark:text-slate-400">Estimated Transport CO₂</dt>
                       <dd className="font-mono">{p.estimated_co2_kg} kg</dd>
                     </div>
                   </dl>
-                  <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500">
+                  <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
                     {p.transfers.length} route(s): {p.transfers.map((t) => `${t.from_facility_id}->${t.to_facility_id} (${t.quantity}u)`).join(", ") || "None"}
                   </div>
                 </div>
@@ -128,7 +136,7 @@ export const EquityPage: React.FC = () => {
             <h2 className="text-sm font-bold mb-3">Recipient Fairness &amp; Rural Accessibility Breakdown (Equity-First)</h2>
             <div tabIndex={0} role="region" aria-label="Equity fairness comparison table" className="overflow-x-auto focus:outline-none focus:ring-2 focus:ring-teal-500 rounded-lg">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase">
                   <tr>
                     <th className="py-2 pr-3">Facility</th>
                     <th className="py-2 px-3">Area</th>
@@ -152,7 +160,7 @@ export const EquityPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-            <p className="text-[11px] text-slate-500 mt-3">{data.policies.equity_first?.co2_disclaimer}</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-3">{data.policies.equity_first?.co2_disclaimer}</p>
           </div>
         </div>
       )}

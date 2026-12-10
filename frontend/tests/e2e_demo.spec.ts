@@ -25,7 +25,7 @@ test("MedRelay AI interactive product tour, Copilot, EquityAI, War Room & Mobile
   // 3. Predictive Intelligence + Risk Heatmap
   await page.getByRole("link", { name: /Predictive Intelligence/i }).click();
   await expect(page.getByText("XGBoost Feature Attribution")).toBeVisible({ timeout: 15000 });
-  await page.getByRole("button", { name: /Risk Heatmap/i }).click();
+  await page.getByRole("tab", { name: /Risk Heatmap/i }).click();
   await expect(page.getByText(/15 Facilities × 30 Medicines/i)).toBeVisible({ timeout: 15000 });
 
   // 4. ExpiryShield + Rescue Calendar
