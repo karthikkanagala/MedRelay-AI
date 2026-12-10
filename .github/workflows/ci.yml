@@ -13,7 +13,7 @@ jobs:
   verify:
     name: Backend Tests, Lint, Evaluation & Frontend Build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       MEDRELAY_ENV: development
       MEDRELAY_GEMINI_API_KEY: ""
@@ -78,7 +78,7 @@ jobs:
           cd ..
           python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --log-level warning &
           BACK_PID=$!
-          npx --prefix frontend vite --host 127.0.0.1 --port 5173 --strictPort &
+          (cd frontend && npx vite preview --host 127.0.0.1 --port 5173 --strictPort) &
           FRONT_PID=$!
           trap "kill $BACK_PID $FRONT_PID 2>/dev/null || true" EXIT
           python - <<'EOF'
