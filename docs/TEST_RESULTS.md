@@ -5,7 +5,7 @@ Command (executed with `MEDRELAY_GEMINI_API_KEY` overridden to offline blank ins
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v backend/tests/
 ```
-Result: **27 passed, 7 warnings in 579.26s (0:09:39)** (`test_deployment_readiness.py` 7/7, `test_final_features.py` 3/3, `test_medrelay_core.py` 8/8, `test_medrelay_phase2.py` 9/9).
+Result: **27 passed, 7 warnings in 197.10s (0:03:17)** (`test_deployment_readiness.py` 7/7, `test_final_features.py` 3/3, `test_medrelay_core.py` 8/8, `test_medrelay_phase2.py` 9/9).
 
 ### Phase 1 Core Regression Tests (`test_medrelay_core.py` — 8/8 PASSED)
 - `test_seed_import_and_idempotency`: PASSED
@@ -60,17 +60,17 @@ Result: **27 passed, 7 warnings in 579.26s (0:09:39)** (`test_deployment_readine
 ```powershell
 .\.venv\Scripts\python.exe scripts/evaluate_project.py
 ```
-Result: **11 / 11 checks PASSED (`3822.3 ms`, `exit code 0`)**, `xgboost_cpu` (`val_mae: 1.1584`, `test_mae: 1.1715`), M001 SC02 availability `76.94% -> 97.80%` (`625` unmet reduced, `88` stockout days prevented, `153` units rescued, `0` donor safety violations, `96.32` resilience score), Copilot `local_deterministic` verified when Gemini disabled.
+Result: **11 / 11 checks PASSED (`2179.1 ms`, `exit code 0`)**, `xgboost_cpu` (`val_mae: 1.1584`, `test_mae: 1.1715`), M001 SC02 availability `76.94% -> 97.80%` (`625` unmet reduced, `88` stockout days prevented, `153` units rescued, `0` donor safety violations, `96.32` resilience score), Copilot `local_deterministic` verified when Gemini disabled.
 
 ---
 
 ## 4. Frontend Production Build & Playwright E2E Suite (`frontend/`)
-- **Build (`npm run build`)**: **0 TypeScript/Vite errors** (`2224 modules transformed`, `dist/assets/index-CjN97MIj.js` `938.14 kB`, built in `20.44s`).
+- **Build (`npm run build`)**: **0 TypeScript/Vite errors** (`2224 modules transformed`, `dist/assets/index-1m8gzh_K.js` `938.12 kB`).
 - **Playwright (`npx playwright test --reporter=list`)** against single-service production Uvicorn (`0.0.0.0:5173`, `MEDRELAY_ENV=production`, `MEDRELAY_GEMINI_API_KEY=" "`, `MEDRELAY_RATE_LIMIT_ENABLED=true`, `MEDRELAY_ADMIN_MAINTENANCE_ENABLED=false`):
-  - `tests\e2e_demo.spec.ts` (`6.5s`): PASSED (including F019 Proactive Repositioning panel & TrustStock OCR mode selector)
-  - `tests\qa_full_audit.spec.ts` (`13.3s`): PASSED (19 route/button/theme/language checkpoints + Judge Demo Sandbox & Pharmacist/Auditor RBAC + `390×844` mobile check)
-  - `tests\recovery.spec.ts` (`2.8s` + `1.9s`): PASSED
-  - **Total: 4 passed (26.8s)**, `0` console errors.
+  - `tests\e2e_demo.spec.ts` (`8.1s`): PASSED (including `Launch Interactive Demo`, F019 Proactive Repositioning panel & TrustStock OCR mode selector)
+  - `tests\qa_full_audit.spec.ts` (`14.5s`): PASSED (19 route/button/theme/language checkpoints + Interactive Demo Sandbox & Pharmacist/Auditor RBAC + `390×844` mobile check)
+  - `tests\recovery.spec.ts` (`2.8s` + `2.1s`): PASSED
+  - **Total: 4 passed (34.3s)**, `0` console errors.
 
 ---
 

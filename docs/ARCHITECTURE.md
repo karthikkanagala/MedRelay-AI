@@ -1,13 +1,13 @@
 # MedRelay AI — System Architecture
 
 ## Architectural Style
-MedRelay AI is a **modular monolith** designed for ₹0 local execution on Windows PowerShell 5.1, avoiding unnecessary microservices or cloud infrastructure.
+MedRelay AI is a **modular monolith** built for offline-first local execution and resource-efficient container deployment, avoiding unnecessary microservices complexity.
 
 ```
 +-------------------------------------------------------------------+
 |                 React + TypeScript + Vite Frontend                |
 |  Tailwind CSS • Lucide • Recharts • React Flow (@xyflow/react)   |
-|  18 Pages: Landing, Login (Judge Sandbox), Command Centre,       |
+|  18 Pages: Landing, Login (Interactive Demo), Command Centre,      |
 |  Network, Inventory, Predictive, ExpiryShield, RippleGuard,      |
 |  EquityAI, Procurement, CrisisTwin, Copilot, TrustStock,         |
 |  ImpactProof, Approvals, Shortage Atlas, Audit History, Settings |
@@ -15,7 +15,7 @@ MedRelay AI is a **modular monolith** designed for ₹0 local execution on Windo
                                   | HTTP/JSON + JWT Bearer (/api/*)
 +---------------------------------v---------------------------------+
 |                    FastAPI Backend (backend/app)                  |
-|  - Auth, Judge Demo Sandbox & Rate Limiter (JWT + bcrypt)        |
+|  - Auth, Isolated Demo Sandbox & Rate Limiter (JWT + bcrypt)    |
 |  - Governance State Machine (PROPOSED->APPROVED->RESERVED->       |
 |                              IN_TRANSIT->RECEIVED)                |
 |  - Independent Safety Validator (verify_transfer_safety)          |

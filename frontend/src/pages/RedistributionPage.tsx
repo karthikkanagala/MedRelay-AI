@@ -39,7 +39,7 @@ export const RedistributionPage: React.FC = () => {
       });
       setResult(res);
       if (persist) {
-        const suffix = user?.role === "demo_reviewer" ? " (Isolated Judge Sandbox — shared server inventory untouched)" : "";
+        const suffix = user?.role === "demo_reviewer" ? " (Isolated Demo Sandbox — shared server inventory untouched)" : "";
         setPersistedMsg(`Saved ${(res as any).proposals_created} transfer proposal(s) to Approvals & Safety queue.${suffix}`);
       }
     } catch (e) {

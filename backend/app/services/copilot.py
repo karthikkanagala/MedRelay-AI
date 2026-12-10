@@ -308,7 +308,7 @@ def _execute_tool(db: Session, tool_name: str, args: Dict[str, Any]) -> Dict[str
 
 
 def _deterministic_local_copilot(db: Session, query: str, language: str = "en") -> Dict[str, Any]:
-    """Deterministic zero-cost fallback assistant executing real validated backend tools."""
+    """Deterministic offline assistant executing real validated backend tools."""
     ql = query.lower()
     tools_used: List[str] = []
     evidence: Dict[str, Any] = {}

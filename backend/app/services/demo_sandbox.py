@@ -28,7 +28,7 @@ from backend.app.services.safety_validator import verify_transfer_safety
 
 
 class DemoSandboxStore:
-    """Bounded in-memory per-session sandbox so judge demos run end-to-end without mutating shared SQLite."""
+    """Bounded in-memory per-session sandbox so interactive demos run end-to-end without mutating shared SQLite."""
 
     def __init__(self, max_sessions: int = 50, ttl_seconds: int = 3600) -> None:
         self._max_sessions = max_sessions
@@ -299,7 +299,7 @@ class DemoSandboxStore:
         *,
         records: List[Dict[str, Any]],
     ) -> Dict[str, Any]:
-        """Validate offline cycle-count payloads against current batches inside the isolated judge sandbox."""
+        """Validate offline cycle-count payloads against current batches inside the isolated demo sandbox."""
         state = self._get_or_init_session(db, session_id)
         synced = []
         conflicts = []

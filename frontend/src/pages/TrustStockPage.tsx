@@ -263,7 +263,7 @@ export const TrustStockPage: React.FC = () => {
               )}
               {importPreview.can_commit && !canCommitImport && (
                 <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                  Preview only in Judge Demo Sandbox — saving new batches requires an authorized Pharmacist or Admin account.
+                  Preview only in Demo Sandbox — saving new batches requires an authorized Pharmacist or Admin account.
                 </div>
               )}
             </div>

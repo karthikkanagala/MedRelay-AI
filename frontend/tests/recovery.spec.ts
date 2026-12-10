@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test("Dashboard actions preserve context and compact layout", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/login");
-  await page.getByRole("button", { name: /Enter Judge Demo Sandbox/i }).click();
+  await page.getByRole("button", { name: /Launch Interactive Demo/i }).click();
   const action = page.locator('main a[href^="/redistribution?"]').first();
   await expect(action).toBeVisible();
   const query = new URL(await action.getAttribute("href") as string, page.url()).searchParams;
@@ -26,7 +26,7 @@ test("Dashboard actions preserve context and compact layout", async ({ page }) =
 
 test("Atlas recovers from a secondary outage and offline counts stay available", async ({ page }) => {
   await page.goto("/login");
-  await page.getByRole("button", { name: /Enter Judge Demo Sandbox/i }).click();
+  await page.getByRole("button", { name: /Launch Interactive Demo/i }).click();
   await expect(page.getByRole("heading", { name: "Regional Command Centre" })).toBeVisible();
   await page.route("**/api/impact/outcome-learning?*", route =>
     route.fulfill({ status: 503, contentType: "application/json", body: '{"detail":"Outcome data unavailable"}' }));

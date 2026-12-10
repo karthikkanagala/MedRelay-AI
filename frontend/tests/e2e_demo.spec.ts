@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("MedRelay AI Phase 2 full demonstration, Copilot, EquityAI, War Room & Mobile", async ({ page }) => {
+test("MedRelay AI interactive product tour, Copilot, EquityAI, War Room & Mobile", async ({ page }) => {
   const consoleErrors: string[] = [];
   page.on("console", (msg) => {
     if (msg.type() === "error") consoleErrors.push(msg.text());
@@ -13,8 +13,8 @@ test("MedRelay AI Phase 2 full demonstration, Copilot, EquityAI, War Room & Mobi
   await page.getByRole("link", { name: /Launch M001 ORS Interactive Demo/i }).click();
   await expect(page).toHaveURL(/\/login/);
 
-  // Enter Judge Demo Sandbox (1-click isolated demonstration session)
-  await page.getByRole("button", { name: /Enter Judge Demo Sandbox/i }).click();
+  // Launch Interactive Demo (1-click isolated demonstration session)
+  await page.getByRole("button", { name: /Launch Interactive Demo/i }).click();
   await expect(page).toHaveURL(/command-centre/);
   await expect(page.getByText("Regional Command Centre")).toBeVisible({ timeout: 15000 });
 

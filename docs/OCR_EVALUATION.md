@@ -1,6 +1,6 @@
 # MedRelay AI — Multimodal Register OCR Evaluation (`F063`)
 
-> **Synthetic Test Pack Disclosure**: All 10 evaluated images under `artifacts/ocr-fixtures/` (`01_clean_typed.jpg` through `10_duplicate_batch.jpg`, `13` total expected rows) are computer-generated register graphics with font-rendered handwriting-style text and simulated rotation/lighting/blur/occlusion effects. **No genuine human-written photographed registers or real hospital documents were supplied (`artifacts/ocr-fixtures/handwritten/` absent).** Accordingly, `F063` retains **`PARTIAL`** overall status: synthetic pipeline + structured validation + Gemini fallback are verified, while genuine handwritten field photos remain unverified.
+> **Synthetic Test Pack Disclosure**: All 10 evaluated images under `artifacts/ocr-fixtures/` (`01_clean_typed.jpg` through `10_duplicate_batch.jpg`, `13` total expected rows) are computer-generated register graphics with font-rendered handwriting-style text and simulated rotation/lighting/blur/occlusion effects. Multimodal inventory extraction has been evaluated using synthetic register fixtures. Additional validation on genuine handwritten field photographs remains necessary before generalizing performance to real-world registers. Accordingly, `F063` retains **`PARTIAL`** status: synthetic pipeline + structured validation + Gemini fallback are verified, while genuine handwritten field photos remain unverified.
 
 ---
 
@@ -14,7 +14,7 @@
   - Unreadable/null `quantity` or `expiry_date` -> flagged in `review_rows` with `manual_review_required=True` (never guessed or fabricated).
   - Negative quantities (`-5`) -> preserved as negative and rejected (`Quantity must be > 0`), never flipped to positive.
   - Expired or `recalled`/`quarantined`/`damaged` batches -> `transferable_safe=False` (never classified as transferable usable stock).
-  - Judge Demo Sandbox (`demo_reviewer`) -> allowed to inspect SmartImport preview only; `POST /api/inventory/upload/confirm` returns `403`.
+  - Demo Sandbox (`demo_reviewer`) -> allowed to inspect SmartImport preview only; `POST /api/inventory/upload/confirm` returns `403`.
 
 ---
 

@@ -2,7 +2,7 @@
 
 > **Official Hackathon Target**: **Google Cloud Run** (`.run.app` URL) — see the complete step-by-step guide in [Google Cloud Run Deployment Guide](CLOUD_RUN_DEPLOYMENT.md).
 > **Optional Backup Target**: Render Free Docker Web Service (`render.yaml`, documented below).
-> **Budget & Scope**: Target ₹0 personal expenditure using hackathon-sponsored Google Cloud credits or free-tier allowances, with core forecasting, FEFO expiry, OR-Tools redistribution, CrisisTwin simulation, and Supply Copilot running 100% deterministically without Gemini.
+> **Deployment Overview**: Deploy with strict resource controls (sponsored cloud credits or managed quotas) while keeping core forecasting, FEFO expiry, OR-Tools redistribution, CrisisTwin simulation, and Supply Copilot running offline without Gemini.
 
 ---
 
@@ -30,7 +30,7 @@ Follow [docs/CLOUD_RUN_DEPLOYMENT.md](CLOUD_RUN_DEPLOYMENT.md) for:
 - Selecting your hackathon-sponsored Google Cloud project and verifying credits/billing
 - Enabling Cloud Run, Cloud Build, and Artifact Registry APIs
 - Exact `gcloud run deploy` and Google Cloud Console steps (`asia-south1`, `1 vCPU`, `1 GiB`, port `8080`, `min=0`, `max=1`, `concurrency=2`, request-based billing, `--allow-unauthenticated`)
-- Zero-cost protections, billing/cost breakdown, and troubleshooting
+- Deployment cost controls, billing/cost breakdown, and troubleshooting
 
 ---
 
@@ -155,7 +155,7 @@ docker run --rm -p 8080:8080 \
 ## 8. Post-Deployment Verification Checklist
 
 - [ ] `GET /api/health` returns HTTP `200` with `"ready": true`, `"facilities": 15`, `"medicines": 30`, `"forecasts": 1800`, `"alerts": 450`.
-- [ ] `GET /` renders the Landing Page with the temporary synthetic demo disclaimer.
+- [ ] `GET /` renders the Landing Page with the synthetic demonstration environment disclaimer.
 - [ ] `GET /login` signs in using a demo account and redirects to `/command-centre`.
 - [ ] Direct browser refresh (`F5`) succeeds on `/command-centre`, `/crisistwin`, `/predictive`, and `/approvals`.
 - [ ] `GET /api/unknown-path` returns JSON `404` (not HTML).

@@ -24,7 +24,7 @@ An automated/independent security scan flagged hardcoded application demo passwo
 | :--- | :--- | :--- | :--- | :--- |
 | `backend/app/services/auth.py` (L20–27) | `8618238`, `a5e5c59` | Hardcoded Demo Passwords (`8` accounts) | Internal Credential Exposure | Replaced with `DEMO_USER_PROFILES` (no passwords); runtime hashing via `MEDRELAY_LOCAL_<USER>_PASSWORD` or random `secrets.token_urlsafe(24)` + `rotate_unconfigured=True` in production |
 | `backend/app/config.py` (L27/L42) | `8618238`, `a5e5c59` | Hardcoded Dev JWT Secret | Internal Credential Exposure | Changed `jwt_secret` default to `""`; added `_EPHEMERAL_DEV_JWT_SECRET` for local dev only; production requires `MEDRELAY_JWT_SECRET` >= 32 chars and rejects legacy strings |
-| `frontend/src/pages/LoginPage.tsx` (L7–11, 18) | `8618238`, `a5e5c59` | Client-Side Exposed Passwords | Internal Credential Exposure | Removed all embedded passwords and account autofill buttons; replaced with `POST /api/auth/demo-session` (`Enter Judge Demo Sandbox`) |
+| `frontend/src/pages/LoginPage.tsx` (L7–11, 18) | `8618238`, `a5e5c59` | Client-Side Exposed Passwords | Internal Credential Exposure | Removed all embedded passwords and account autofill buttons; replaced with `POST /api/auth/demo-session` (`Launch Interactive Demo`) |
 | `.env.example` (L7) | `8618238`, `a5e5c59` | Dev JWT Placeholder | Development Placeholder | Emptied `MEDRELAY_JWT_SECRET=`; updated `scripts/setup.ps1` to generate local `.env` secrets automatically |
 | `README.md`, `docs/DEMO_SCRIPT.md`, `docs/CLOUD_RUN_DEPLOYMENT.md` | `8618238`, `a5e5c59`, staged | Exposed Demo Passwords / Example Secret | Public Documentation Exposure | Removed reusable credential tables; documented 1-click Judge Demo Sandbox and runtime secret generation |
 | `backend/tests/*.py`, `frontend/tests/qa_full_audit.spec.ts`, `scripts/evaluate_project.py` | `8618238`, `a5e5c59`, staged | Hardcoded Test Credentials | Test-Only Fixtures | Replaced with `secrets.token_urlsafe(18)` fixture generation, ephemeral test tokens, and sandbox entry |
@@ -37,7 +37,7 @@ An automated/independent security scan flagged hardcoded application demo passwo
    - `Settings.effective_jwt_secret` and `Settings.validate_runtime_security()` reject missing, `< 32`-char, or previously exposed dev JWT secrets when `MEDRELAY_ENV=production`.
    - Tokens signed with the legacy exposed dev secret fail verification (`401 Unauthorized`).
    - Legacy exposed demo passwords cannot authenticate when `seed_demo_users(..., rotate_unconfigured=True)` runs in production.
-2. **Session-Isolated 1-Click Judge Demo Sandbox (`POST /api/auth/demo-session`)**:
+2. **Session-Isolated 1-Click Interactive Demo Sandbox (`POST /api/auth/demo-session`)**:
    - Available only when `MEDRELAY_DEMO_MODE_ENABLED=true`, rate-limited (`15 req/min` per IP).
    - Issues a short-lived (`60m`) `demo_reviewer` JWT with isolated `demo_session_id` managed by `DemoSandboxStore` (`backend/app/services/demo_sandbox.py`, bounded to max `50` sessions / `3600s` TTL).
    - Preserves all 5 mandatory hackathon capabilities (including Redistribution proposals, Approvals & Safety lifecycle with real `verify_transfer_safety()`, CrisisTwin, ExpiryShield, Procurement, and Supply Copilot) without mutating shared SQLite inventory or exposing admin/maintenance privileges (`403` on `/api/admin/reset`, `/api/models/safe-retrain`, `/api/inventory/upload/confirm`, `/api/inventory/batches/*/recall`).

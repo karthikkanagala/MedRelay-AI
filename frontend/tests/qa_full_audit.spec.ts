@@ -143,12 +143,12 @@ test("Independent QA Audit: Every page, button, filter, theme, language, and RBA
     await expect(page.getByRole("link", { name: /Launch M001 ORS Interactive Demo/i })).toBeVisible();
   });
 
-  // 2. Login Page (1-Click Judge Demo Sandbox — no client-embedded credentials)
+  // 2. Login Page (1-Click Interactive Demo Sandbox — no client-embedded credentials)
   await checkThemeAndUi("/login", "Login Page", [], async () => {
     await page.getByRole("link", { name: /Launch M001 ORS Interactive Demo/i }).click();
     await expect(page).toHaveURL(/\/login/);
-    await expect(page.getByRole("button", { name: /Enter Judge Demo Sandbox/i })).toBeVisible();
-    await page.getByRole("button", { name: /Enter Judge Demo Sandbox/i }).click();
+    await expect(page.getByRole("button", { name: /Launch Interactive Demo/i })).toBeVisible();
+    await page.getByRole("button", { name: /Launch Interactive Demo/i }).click();
     await expect(page).toHaveURL(/\/command-centre/, { timeout: 15000 });
   });
 
@@ -335,7 +335,7 @@ test("Independent QA Audit: Every page, button, filter, theme, language, and RBA
     await expect(page.getByText(/Stage 9:/i)).toBeVisible({ timeout: 20000 });
   });
 
-  // 19. RBAC Verification: Judge Demo Sandbox isolation + optional Operator Roles + Mobile Overflow Check
+  // 19. RBAC Verification: Interactive Demo Sandbox isolation + optional Operator Roles + Mobile Overflow Check
   await checkThemeAndUi("/rbac-roles", "RBAC Roles & Sandbox Isolation", [], async () => {
     await expect(page.getByText(/Demo Snapshot Reset/i)).toHaveCount(0); // Admin-only reset hidden for demo_reviewer
     await page.getByRole("link", { name: "Medicine Inventory", exact: true }).click();

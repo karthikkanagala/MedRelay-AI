@@ -1,7 +1,7 @@
 # MedRelay AI — Official Google Cloud Run Deployment Guide
 
-> **Official Hackathon Target**: PromptWars x Technical Community University (Google for Developers & Hack2Skill) requires a genuine public **Google Cloud Run `.run.app` URL**.
-> **Zero-Cost Policy**: Target ₹0 personal expenditure by deploying inside an **organizer-sponsored Google Cloud project or verified free credits**, with scale-to-zero (`--min-instances=0`), `--max-instances=1`, request-based billing, no Cloud SQL, no GPU, and no paid Gemini integration.
+> **Official Cloud Target**: Google Cloud Run (`.run.app` URL).
+> **Deployment Cost Management**: Deploy inside an existing **sponsored Google Cloud project or verified cloud credits** using scale-to-zero (`--min-instances=0`), `--max-instances=1`, request-based billing, no Cloud SQL, no GPU, and external Gemini APIs omitted by default unless explicitly configured.
 
 ---
 
@@ -56,7 +56,7 @@ Configure these environment variables at deployment time (never bake secrets int
 | `MEDRELAY_SEED_DIR` | `./data/seed` | Synthetic CSV directory baked into image |
 | `MEDRELAY_ARTIFACTS_DIR` | `./artifacts` | Holds `medrelay.db`, `demand_forecaster.joblib`, `model_evaluation.json` |
 | `MEDRELAY_ADMIN_MAINTENANCE_ENABLED` | `false` | Blocks `/api/admin/reset` and `/api/models/safe-retrain` (`403`) in public demo |
-| `MEDRELAY_DEMO_MODE_ENABLED` | `true` | Enables 1-click session-isolated Judge Demo Sandbox (`POST /api/auth/demo-session`) |
+| `MEDRELAY_DEMO_MODE_ENABLED` | `true` | Enables 1-click session-isolated Interactive Demo Sandbox (`POST /api/auth/demo-session`) |
 | `MEDRELAY_RATE_LIMIT_ENABLED` | `true` | Sliding-window per-IP protection on login, demo-session, simulations, optimization, Copilot, uploads, and exports |
 | `MEDRELAY_ML_N_JOBS` | `1` | Single-thread XGBoost execution |
 | `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `NUMEXPR_NUM_THREADS` | `1` | Bounds native numerical thread pools |
@@ -65,9 +65,9 @@ Configure these environment variables at deployment time (never bake secrets int
 
 ---
 
-## 4. Billing, Sponsored Credits & Zero-Cost Protection
+## 4. Billing, Sponsored Credits & Deployment Cost Controls
 
-> **Important Financial Disclaimer**: Cloud Run's "Always Free" monthly quota does **not** guarantee ₹0 charges on a personally billed Google Cloud account—exceeding free quotas, storing multiple Artifact Registry images, or crossing egress/logging thresholds can incur charges, and **budget alerts alone do not automatically stop charges**. Prefer an **organizer-provided sponsored Google Cloud project or verified hackathon credits** and never enter personal payment cards if you want strict ₹0 protection.
+> **Important Financial Disclaimer**: Cloud Run's "Always Free" monthly quota does **not** guarantee zero charges on a personally billed Google Cloud account—exceeding free quotas, storing multiple Artifact Registry images, or crossing egress/logging thresholds can incur charges, and **budget alerts alone do not automatically stop charges**. Prefer an **organizer-provided sponsored Google Cloud project or verified credits** before attaching any personal billing account.
 
 ### Separate Cost Components to Watch
 1. **Cloud Run Compute**: Request-based billing with `min-instances=0`, `max-instances=1`, `1 vCPU`, `1 GiB`, `concurrency=2`. Only charged during active requests beyond any free-tier vCPU-seconds / GiB-seconds / requests quota. No GPU.
@@ -77,7 +77,7 @@ Configure these environment variables at deployment time (never bake secrets int
 5. **Cloud Logging**: Free monthly log ingestion quota exists; `--no-access-log` in `Dockerfile` suppresses per-request Uvicorn access log spam to save logging quota.
 6. **Secret Storage**: Passing `MEDRELAY_JWT_SECRET` as a Cloud Run environment variable avoids Secret Manager secret-version charges; if you choose Google Secret Manager, keep at most 1 active secret version within free-tier allowances.
 
-### Zero-Cost Checklist *(Complete During Actual Deployment)*
+### Deployment Readiness Checklist *(Complete During Actual Deployment)*
 - [ ] Verify you are inside an existing hackathon-sponsored project or verified credits account (do not attach personal billing casually).
 - [x] `min-instances=0` (scale-to-zero), `max-instances=1`, request-based billing, `concurrency=2` configured in documented deployment flags.
 - [x] No GPU, no Cloud SQL, no persistent disks, no always-on instances, and `MEDRELAY_GEMINI_API_KEY` omitted by default in container config.
@@ -180,7 +180,7 @@ gcloud run deploy medrelay-ai \
    Expected: HTTP `200 OK` with `"status": "ok"`, `"ready": true`, `"facilities": 15`, `"medicines": 30`, `"forecasts": 1800`, `"alerts": 450`.
 3. Verify SPA navigation & direct refreshes in a browser:
    - Open `$SERVICE_URL/` (Landing Page)
-   - Click **Enter Judge Demo Sandbox** on `$SERVICE_URL/login` (no credentials exposed)
+   - Click **Launch Interactive Demo** on `$SERVICE_URL/login` (no credentials exposed)
    - Press `F5` directly on `/command-centre`, `/crisistwin`, `/predictive`, `/approvals`
    - Confirm `$SERVICE_URL/api/nonexistent` returns JSON `404` (not HTML)
    - Confirm Supply Copilot runs in `Offline Deterministic Mode` (no Gemini key required)

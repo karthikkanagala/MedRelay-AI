@@ -11,8 +11,8 @@ Regional healthcare networks (Primary Health Centres, Community Health Centres, 
 4. **Delayed & Uncoordinated Procurement**: Static reorder rules ignore supplier delay distributions and lateral redistribution opportunities.
 5. **Lack of Explainable & Safe Governance**: Automated optimization without emergency reserve protection, cold-chain validation, batch identity verification, or human-in-the-loop approval creates secondary shortages and compliance risks.
 
-## Phase 1 Objective
-Build an offline-first, zero-cost (₹0), locally runnable modular monolith integrating:
+## Project Objectives
+Build an offline-first, resource-efficient modular monolith integrating:
 1. **Predictive Stockout Intelligence** (chronological demand forecasting + Monte Carlo stockout risk)
 2. **Medicine Expiry Intelligence** (FEFO tracking + ExpiryShield rescue matching)
 3. **Smart Resource Redistribution** (OR-Tools CP-SAT optimization with RippleGuard donor safety)

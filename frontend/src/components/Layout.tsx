@@ -368,7 +368,7 @@ export const Layout: React.FC = () => {
                     { label: "CrisisTwin War Room", to: "/crisistwin" },
                     { label: "Ask Supply Copilot", to: "/copilot" },
                     { label: "TrustStock & SmartImport", to: "/truststock" },
-                    { label: "Guided Judge Demo", to: "/settings" },
+                    { label: "Guided Product Tour", to: "/settings" },
                   ].map((q) => (
                     <button
                       key={q.to}

@@ -32,7 +32,7 @@ Inspected all reachable commits on `main` (`git rev-list --all`):
 
 1. Create an **offline local mirror backup** outside the repository directory:
    ```powershell
-   git clone --mirror C:\Users\ramka\Desktop\Hack2Skill\MedRelay-AI C:\Users\ramka\Desktop\medrelay-offline-backup.git
+   git clone --mirror <PATH_TO_LOCAL_REPO> <PATH_TO_OFFLINE_BACKUP.git>
    ```
 2. Install [`git-filter-repo`](https://github.com/newren/git-filter-repo) (`pip install git-filter-repo`).
 3. Create a temporary `replacements.txt` **outside the repo** mapping any legacy exposed strings to `***REMOVED***`, then run:

@@ -1,6 +1,6 @@
 # MedRelay AI — Live Gemini API & Supply Copilot Evaluation (`F051`)
 
-> **Zero-Cost Free-Tier Scope**: Evaluated on an unbilled Google AI Studio free-tier project with strict runtime safeguards in `backend/app/services/gemini_guard.py`. All healthcare supply figures queried by the Copilot are synthetic simulations anchored to `2026-12-08`.
+> **Gemini Evaluation Environment**: Evaluated using a Google AI Studio free-tier project with strict runtime safeguards in `backend/app/services/gemini_guard.py`. All healthcare supply figures queried by the Copilot are synthetic simulations anchored to `2026-12-08`.
 
 ---
 

@@ -75,11 +75,11 @@ export const LoginPage: React.FC = () => {
           <div className="mt-8 space-y-2.5 text-xs text-slate-300 border-t border-white/15 pt-5">
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" />
-              <span>100% offline-capable intelligence • ₹0 operational cost</span>
+              <span>Offline-first intelligence • Optional cloud AI assistance</span>
             </div>
             <div className="flex items-center gap-2">
               <UserCheck className="w-4 h-4 text-teal-300 shrink-0" />
-              <span>Temporary synthetic demo • Session-isolated judge sandbox preserves shared state</span>
+              <span>Synthetic demonstration environment • Isolated demo sandbox preserves shared state</span>
             </div>
           </div>
         </div>
@@ -98,10 +98,10 @@ export const LoginPage: React.FC = () => {
             <div className="mb-5 p-4 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800 dark:text-teal-300">
                 <Sparkles className="w-4 h-4" />
-                <span>Hackathon Judge Demonstration</span>
+                <span>Interactive Product Demo</span>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Starts a short-lived (60m), session-isolated synthetic sandbox across all 5 capabilities without exposing or granting admin privileges.
+                Starts a short-lived (60m), session-isolated synthetic sandbox across all 5 core capabilities without exposing or granting admin privileges.
               </p>
               <button
                 type="button"
@@ -109,7 +109,7 @@ export const LoginPage: React.FC = () => {
                 disabled={submitting}
                 className="w-full py-2.5 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-60"
               >
-                <span>{submitting ? "Starting Sandbox..." : "Enter Judge Demo Sandbox"}</span>
+                <span>{submitting ? "Launching Demo..." : "Launch Interactive Demo"}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

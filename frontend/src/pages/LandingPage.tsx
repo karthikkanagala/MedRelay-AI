@@ -54,7 +54,7 @@ export const LandingPage: React.FC = () => {
         <section className="grid lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-7 space-y-5">
             <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-50 dark:bg-teal-950 border border-teal-200 dark:border-teal-800 text-xs font-semibold text-teal-800 dark:text-teal-300">
-              Fictional Andhra Pradesh / Godavari Network • ₹0 Offline Intelligence
+              Fictional Andhra Pradesh / Godavari Network • Offline-First Supply Intelligence
             </span>
             <h1 className="text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight">
               Prevent medicine shortages and expiry wastage across regional healthcare networks.
@@ -115,9 +115,9 @@ export const LandingPage: React.FC = () => {
         <section className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl p-5 flex items-start gap-3 text-xs text-amber-900 dark:text-amber-200">
           <ShieldCheck className="w-5 h-5 shrink-0 mt-0.5" />
           <div>
-            <span className="font-bold">Temporary Synthetic Demo &amp; Non-Clinical Disclaimer:</span> All healthcare facilities
+            <span className="font-bold">Synthetic Demonstration Environment &amp; Non-Clinical Disclaimer:</span> All healthcare facilities
             (e.g., Godavari Rural PHC, West Godavari District Hospital, Bhimavaram CHC), suppliers, stock levels, and transfers are fictional simulations.
-            This hosted application is a temporary synthetic demonstration using shared ephemeral SQLite storage—runtime inventory or transfer changes are
+            This synthetic demonstration environment uses ephemeral SQLite storage—runtime inventory or transfer changes are
             protected by atomic transactions against corruption, but may be lost and restored to the seed snapshot when the server restarts.
             MedRelay AI does not report real hospital shortages, does not claim lives saved, and is not a clinical or regulatory certificate.
           </div>

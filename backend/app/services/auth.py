@@ -60,7 +60,7 @@ def create_access_token(user: User) -> str:
 def create_demo_access_token(session_id: str, persona: str = "judge_reviewer") -> tuple[str, User]:
     """Issue a short-lived, isolated demonstration token without revealing or granting admin credentials."""
     now = dt.datetime.now(dt.timezone.utc)
-    label = "Judge Demo Reviewer (Isolated Sandbox)" if persona == "judge_reviewer" else "Public Demo Reviewer (Sandbox)"
+    label = "Demo Reviewer (Isolated Sandbox)" if persona == "judge_reviewer" else "Public Demo Reviewer (Sandbox)"
     username = f"demo-{session_id}"
     payload = {
         "sub": username,
@@ -167,7 +167,7 @@ def get_current_user(
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid demo session token")
         demo_user = User(
             username=str(payload.get("sub") or f"demo-{sid}"),
-            full_name=str(payload.get("full_name") or "Judge Demo Reviewer (Isolated Sandbox)"),
+            full_name=str(payload.get("full_name") or "Demo Reviewer (Isolated Sandbox)"),
             role="demo_reviewer",
             facility_id=payload.get("facility_id"),
             password_hash="",

@@ -100,7 +100,7 @@ export const SettingsPage: React.FC = () => {
 
       {/* Guided Demo Walkthrough */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-        <h2 className="text-base font-bold mb-3">Guided Judge Demonstration Steps (M001 ORS)</h2>
+        <h2 className="text-base font-bold mb-3">Guided Demonstration Steps (M001 ORS)</h2>
         <div className="grid md:grid-cols-2 gap-3">
           {DEMO_STEPS.map((s) => (
             <Link

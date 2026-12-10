@@ -105,7 +105,7 @@ export const CopilotPage: React.FC = () => {
 
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3 h-fit">
-          <h2 className="text-sm font-bold">Suggested Judge Questions</h2>
+          <h2 className="text-sm font-bold">Suggested Questions</h2>
           <div className="space-y-2">
             {SUGGESTED_QUESTIONS.map((q) => (
               <button

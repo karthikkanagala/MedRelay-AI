@@ -82,7 +82,7 @@ export const ApprovalsPage: React.FC = () => {
 
       {isDemoSandbox && (
         <div className="mb-4 p-3 rounded-lg bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 text-xs font-medium text-teal-800 dark:text-teal-300">
-          Judge Demo Sandbox active: transfer approvals and receipt transitions run inside your isolated session with real safety checks without mutating shared inventory.
+          Interactive Demo Sandbox active: transfer approvals and receipt transitions run inside your isolated session with real safety checks without mutating shared inventory.
         </div>
       )}
 

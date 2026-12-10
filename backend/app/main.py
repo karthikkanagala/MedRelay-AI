@@ -1213,7 +1213,7 @@ def admin_reset(
     }
 
 
-# ---------------- Phase 2 Advanced Intelligence Endpoints ----------------
+# ---------------- Advanced Intelligence Endpoints ----------------
 
 
 @app.get("/api/search")

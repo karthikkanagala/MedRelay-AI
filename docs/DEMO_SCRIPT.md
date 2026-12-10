@@ -1,11 +1,11 @@
-# MedRelay AI — Live Judge Demonstration Script (M001 ORS Scenario)
+# MedRelay AI — Interactive Product Demonstration Script (M001 ORS Scenario)
 
-## Secure Judge Access
-- **Public Cloud / Local Demo**: Open `/login` and click **Enter Judge Demo Sandbox** (`POST /api/auth/demo-session`, short-lived 60-minute `demo_reviewer` session with isolated transfer/approval sandbox and zero admin maintenance privileges).
-- **Local Operator Accounts**: For local-only administrative/pharmacist testing, `.\scripts\setup.ps1` generates random per-machine credentials inside your gitignored `.env` file. No reusable passwords are stored in code or documentation.
+## Secure Demo Access
+- **Public Cloud / Local Demo**: Open `/login` and click **Launch Interactive Demo** (`POST /api/auth/demo-session`, short-lived 60-minute `demo_reviewer` session with an isolated transfer/approval sandbox and zero admin maintenance privileges).
+- **Local Operator Accounts**: For local-only administrative/pharmacist testing, setup generates random per-machine credentials inside your gitignored `.env` file. No reusable passwords are stored in code or documentation.
 
 ## Step-by-Step Walkthrough (~3 Minutes)
-1. **Login (`/login`)**: Click **Enter Judge Demo Sandbox**. Point out the fixed simulation clock (`2026-12-08`) and offline zero-cost policy.
+1. **Login (`/login`)**: Click **Launch Interactive Demo**. Point out the fixed simulation clock (`2026-12-08`) and offline-first architecture.
 2. **Regional Command Centre (`/command-centre`)**: Highlight the critical shortage KPIs, predicted expiry wastage, and open the M001 demo. Each shortage action also carries its own medicine and facility into redistribution.
 10. **Predictive Intelligence (`/predictive`)**: Inspect `F001` + `M001`. Show 30 units remaining vs ~10/day forecast demand, ~3.04 days countdown, 100% 14-day stockout probability, RootLens contributing factors (PO arrives in 12 days, after projected depletion), and chronological model evaluation table (`xgboost_cpu` Validation MAE **`1.1584`**, Test MAE **`1.1715`**, Test WAPE **`17.68%`**, `42` censored rows excluded).
 4. **ExpiryShield (`/expiry-shield`)**: Show batch `B-F003-M001-1` at `F003` (160 units expiring `2026-12-22`, local burn ~2/day) and the destination-verified rescue match to `F001`/`F004`.
