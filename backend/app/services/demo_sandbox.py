@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
-import json
 import time
 import uuid
 from threading import Lock
@@ -24,6 +23,7 @@ from backend.app.models import (
 )
 from backend.app.services.governance import ALLOWED_TRANSITIONS
 from backend.app.services.safety_validator import verify_transfer_safety
+from backend.app.services.serializers import serialize_audit_logs, serialize_transfer_proposal
 
 
 class DemoSandboxStore:
@@ -57,39 +57,10 @@ class DemoSandboxStore:
         props = db.scalars(select(TransferProposal).order_by(desc(TransferProposal.created_at))).all()
         proposals_map: Dict[str, Dict[str, Any]] = {}
         for p in props:
-            med = medicines[p.medicine_id]
             items = db.scalars(select(TransferItem).where(TransferItem.proposal_id == p.proposal_id)).all()
-            proposals_map[p.proposal_id] = {
-                "proposal_id": p.proposal_id,
-                "from_facility_id": p.from_facility_id,
-                "from_facility_name": facilities.get(p.from_facility_id, p.from_facility_id),
-                "to_facility_id": p.to_facility_id,
-                "to_facility_name": facilities.get(p.to_facility_id, p.to_facility_id),
-                "medicine_id": p.medicine_id,
-                "medicine_name": f"{med.generic_name} {med.strength}",
-                "route_id": p.route_id,
-                "quantity": p.quantity,
-                "status": p.status,
-                "transfer_cost_inr": p.transfer_cost_inr,
-                "expiry_rescue_units": p.expiry_rescue_units,
-                "solver_status": p.solver_status,
-                "safety_verified": p.safety_verified,
-                "safety_report": json.loads(p.safety_report_json),
-                "explanation": json.loads(p.explanation_json),
-                "created_by": p.created_by,
-                "approved_by": p.approved_by,
-                "created_at": p.created_at.isoformat(),
-                "updated_at": p.updated_at.isoformat(),
-                "items": [
-                    {
-                        "batch_id": it.batch_id,
-                        "quantity": it.quantity,
-                        "expiry_date": it.expiry_date.isoformat(),
-                    }
-                    for it in items
-                ],
-                "sandbox_isolated": True,
-            }
+            proposals_map[p.proposal_id] = serialize_transfer_proposal(
+                p, items, facilities, medicines, sandbox_isolated=True
+            )
 
         with self._lock:
             existing = self._sessions.get(session_id)
@@ -276,19 +247,7 @@ class DemoSandboxStore:
         if action:
             q = q.where(AuditLog.action == action)
         rows = db.scalars(q.limit(limit)).all()
-        db_logs = [
-            {
-                "id": r.id,
-                "timestamp": r.timestamp.isoformat(),
-                "actor": r.actor,
-                "role": r.role,
-                "action": r.action,
-                "entity_type": r.entity_type,
-                "entity_id": r.entity_id,
-                "details": json.loads(r.details_json),
-            }
-            for r in rows
-        ]
+        db_logs = serialize_audit_logs(rows)
         return (sbx_logs + db_logs)[:limit]
 
     def sync_offline_sandbox(

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -28,6 +27,7 @@ from backend.app.services.orchestrator import run_automatic_intelligence_pipelin
 from backend.app.services.procurement import generate_procurement_recommendations
 from backend.app.services.rate_limit import limit_requests
 from backend.app.services.seed_loader import load_seed_dataset
+from backend.app.services.serializers import serialize_audit_logs
 
 router = APIRouter(tags=["Administration & Orchestration"])
 
@@ -46,19 +46,7 @@ def list_audit_logs(
     if action:
         q = q.where(AuditLog.action == action)
     rows = db.scalars(q.limit(limit)).all()
-    return [
-        {
-            "id": r.id,
-            "timestamp": r.timestamp.isoformat(),
-            "actor": r.actor,
-            "role": r.role,
-            "action": r.action,
-            "entity_type": r.entity_type,
-            "entity_id": r.entity_id,
-            "details": json.loads(r.details_json),
-        }
-        for r in rows
-    ]
+    return serialize_audit_logs(rows)
 
 
 @router.post(

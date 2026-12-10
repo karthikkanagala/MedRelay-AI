@@ -380,6 +380,21 @@ def _common_prefix_len(a: str, b: str) -> int:
     return idx
 
 
+def _id_glyphs_match_reference(
+    value: str,
+    raw: str,
+    token: Dict[str, Any],
+    gray: Image.Image,
+    reference: Dict[str, set[bytes]],
+) -> bool:
+    if not (re.fullmatch(r"[FM][0-9]{3}", value) and value[0] == raw[:1].upper()):
+        return False
+    start = _common_prefix_len(value, raw)
+    end = len(value) - _common_prefix_len(value[start:][::-1], raw[start:][::-1])
+    masks = printed_glyphs(gray, token)
+    return bool(masks and start < end and all(masks[i] in reference.get(value[i], ()) for i in range(start, end)))
+
+
 def corroborate_printed_row(
     row: Dict[str, Any], tokens: List[Dict[str, Any]], english_lines: List[List[Dict[str, Any]]], gray: Image.Image
 ) -> None:
@@ -400,7 +415,6 @@ def corroborate_printed_row(
     native = matches[0]
     texts = [t["text"].strip(",;|") for t in tokens]
     original = [t["text"].strip(",;|") for t in native]
-    # Only the independently agreed date can supply labeled examples of printed digits.
     reference: Dict[str, set[bytes]] = {}
     if texts[4] == original[4] == row.get("expiry_date"):
         for c, mask in zip(tokens[4]["text"], printed_glyphs(gray, tokens[4]), strict=False):
@@ -408,21 +422,12 @@ def corroborate_printed_row(
                 reference.setdefault(c, set()).add(mask)
     for idx, field in enumerate(fields):
         value, raw = texts[idx], original[idx]
-        if value == raw:
+        if value == raw or (idx < 2 and _id_glyphs_match_reference(value, raw, tokens[idx], gray, reference)):
             continue
-        if idx < 2 and re.fullmatch(r"[FM][0-9]{3}", value) and value[0] == raw[:1].upper():
-            # Agreement on the ends leaves only the differing printed characters to verify.
-            # A touching glyph, another font, or the letter O cannot pass an exact mask check.
-            start = _common_prefix_len(value, raw)
-            end = len(value) - _common_prefix_len(value[start:][::-1], raw[start:][::-1])
-            masks = printed_glyphs(gray, tokens[idx])
-            if masks and start < end and all(masks[i] in reference.get(value[i], ()) for i in range(start, end)):
-                continue
         row["human_verification_required"] = True
         row.setdefault("suggested_candidates", {})[field] = {
             "raw_ocr": raw, "possible_candidate": value, "status": "Human verification required"
         }
-        # Keep original identifiers visible and leave disputed quantities, dates and states unresolved.
         row[field] = raw if field in {"facility_id", "medicine_id", "batch_id"} else None
 
 
@@ -490,6 +495,50 @@ def _build_field_suggestion(
     return None
 
 
+def _evaluate_field_candidate(
+    *,
+    tess: str,
+    crop_src: Image.Image,
+    row_toks: List[Dict[str, Any]],
+    row: Dict[str, Any],
+    raw_val: str,
+    known_set: Optional[set[str]],
+    whitelist: str,
+    crop_path: Path,
+    deadline: Optional[float],
+    tsv_runner: Callable[..., Tuple[List[str], List[List[Dict[str, Any]]], float]],
+) -> Optional[Dict[str, Any]]:
+    tok = next((t for t in row_toks if raw_val in t["text"].upper()), None)
+    tok_conf = tok["conf"] if tok else -1.0
+    is_unknown = bool(known_set is not None and raw_val not in known_set)
+    is_low_conf = 0.0 <= tok_conf < 70.0
+    if not is_unknown and not is_low_conf:
+        return None
+
+    crop_reading = ""
+    remaining = 2.0 if deadline is None else min(2.0, deadline - time.perf_counter())
+    if remaining <= 0:
+        row["human_verification_required"] = True
+    elif tok and tok["bbox"][2] > 0 and tok["bbox"][3] > 0:
+        crop_reading = _crop_and_read_field(
+            tess=tess,
+            crop_src=crop_src,
+            bbox=tok["bbox"],
+            crop_path=crop_path,
+            whitelist=whitelist,
+            remaining=remaining,
+            tsv_runner=tsv_runner,
+        )
+    return _build_field_suggestion(
+        raw_val=raw_val,
+        tok_conf=tok_conf,
+        crop_reading=crop_reading,
+        known_set=known_set,
+        is_unknown=is_unknown,
+        is_low_conf=is_low_conf,
+    )
+
+
 def inspect_field_candidates(
     *,
     tess: str,
@@ -516,35 +565,17 @@ def inspect_field_candidates(
         ):
             if not raw_val or field_name in suggestions:
                 continue
-            tok = next((t for t in row_toks if raw_val in t["text"].upper()), None)
-            tok_conf = tok["conf"] if tok else -1.0
-            is_unknown = bool(known_set is not None and raw_val not in known_set)
-            is_low_conf = 0.0 <= tok_conf < 70.0
-            if not is_unknown and not is_low_conf:
-                continue
-
-            crop_reading = ""
-            remaining = 2.0 if deadline is None else min(2.0, deadline - time.perf_counter())
-            if remaining <= 0:
-                r["human_verification_required"] = True
-            elif tok and tok["bbox"][2] > 0 and tok["bbox"][3] > 0:
-                crop_reading = _crop_and_read_field(
-                    tess=tess,
-                    crop_src=crop_src,
-                    bbox=tok["bbox"],
-                    crop_path=crop_path,
-                    whitelist=whitelist,
-                    remaining=remaining,
-                    tsv_runner=tsv_runner,
-                )
-
-            suggestion = _build_field_suggestion(
+            suggestion = _evaluate_field_candidate(
+                tess=tess,
+                crop_src=crop_src,
+                row_toks=row_toks,
+                row=r,
                 raw_val=raw_val,
-                tok_conf=tok_conf,
-                crop_reading=crop_reading,
                 known_set=known_set,
-                is_unknown=is_unknown,
-                is_low_conf=is_low_conf,
+                whitelist=whitelist,
+                crop_path=crop_path,
+                deadline=deadline,
+                tsv_runner=tsv_runner,
             )
             if suggestion is not None:
                 suggestions[field_name] = suggestion

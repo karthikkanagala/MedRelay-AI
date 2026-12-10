@@ -39,11 +39,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .finally(() => setLoading(false));
   }, []);
 
-  const login = async (username: string, password: string) => {
-    const res = await apiFetch<TokenResponse>("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ username, password }),
-    });
+  const applyTokenResponse = (res: TokenResponse) => {
     setStoredToken(res.access_token);
     const u: AuthUser = {
       username: res.username,
@@ -55,20 +51,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem("medrelay_user", JSON.stringify(u));
   };
 
+  const login = async (username: string, password: string) => {
+    const res = await apiFetch<TokenResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    });
+    applyTokenResponse(res);
+  };
+
   const enterDemoSession = async () => {
     const res = await apiFetch<TokenResponse>("/api/auth/demo-session", {
       method: "POST",
       body: JSON.stringify({ persona: "judge_reviewer" }),
     });
-    setStoredToken(res.access_token);
-    const u: AuthUser = {
-      username: res.username,
-      full_name: res.full_name,
-      role: res.role,
-      facility_id: res.facility_id,
-    };
-    setUser(u);
-    localStorage.setItem("medrelay_user", JSON.stringify(u));
+    applyTokenResponse(res);
   };
 
   const logout = () => {

@@ -202,60 +202,25 @@ def _load_purchase_orders(
     return pos_by_fac
 
 
-def load_optimization_context(
-    db: Session,
-    medicine_id: str,
+def _compute_facility_supply_profiles(
     *,
-    as_of: Optional[dt.date] = None,
-    horizon_days: int = 14,
-    supplier_delay_days: int = 0,
-    excluded_donors: Optional[Set[str]] = None,
-    recalled_batches: Optional[Set[str]] = None,
-    unreliable_facilities: Optional[Set[str]] = None,
-) -> OptimizationContext:
-    """Load facility inventory, demand forecasts, and RippleGuard donor surplus/need profiles."""
-    sim_date = as_of or settings.sim_date
-    med = db.get(Medicine, medicine_id)
-    if med is None:
-        raise ValueError(f"Unknown medicine_id: {medicine_id}")
-
-    excl_donors = excluded_donors or set()
-    excl_batches = recalled_batches or set()
-    unrel_facs = unreliable_facilities or set()
-
-    facilities = {f.facility_id: f for f in db.scalars(select(Facility)).all() if f.active}
-    reserves = {
-        r.facility_id: r.reserve_qty
-        for r in db.scalars(select(EmergencyReserve).where(EmergencyReserve.medicine_id == medicine_id)).all()
-    }
-    forecasts = {
-        f.facility_id: f
-        for f in db.scalars(
-            select(DemandForecast).where(
-                DemandForecast.as_of_date == sim_date,
-                DemandForecast.medicine_id == medicine_id,
-                DemandForecast.horizon_days == horizon_days,
-            )
-        ).all()
-    }
-    alerts = {
-        a.facility_id: a
-        for a in db.scalars(
-            select(StockoutAlert).where(StockoutAlert.as_of_date == sim_date, StockoutAlert.medicine_id == medicine_id)
-        ).all()
-    }
-    routes = {(r.from_facility_id, r.to_facility_id): r for r in db.scalars(select(TransportRoute)).all()}
-    pos_by_fac = _load_purchase_orders(db, medicine_id, sim_date, supplier_delay_days)
-    all_batches = list(db.scalars(select(InventoryBatch).where(InventoryBatch.medicine_id == medicine_id)).all())
-    batches_by_fac, excluded_batches = _partition_batches(all_batches, sim_date, excl_batches)
-
+    facilities: Dict[str, Facility],
+    batches_by_fac: Dict[str, List[InventoryBatch]],
+    reserves: Dict[str, int],
+    forecasts: Dict[str, DemandForecast],
+    pos_by_fac: Dict[str, List[PurchaseOrder]],
+    sim_date: dt.date,
+    horizon_days: int,
+    prot_days: int,
+    excl_donors: Set[str],
+    unrel_facs: Set[str],
+) -> Dict[str, Any]:
     recipient_need: Dict[str, int] = {}
     donor_surplus: Dict[str, int] = {}
     gross_demand: Dict[str, int] = {}
     usable_map: Dict[str, int] = {}
     facility_profiles: Dict[str, Dict[str, Any]] = {}
     rejected_donors: List[Dict[str, Any]] = []
-    prot_days = max(settings.donor_protection_days, _MIN_PROTECTION_DAYS)
 
     for fid, fac in sorted(facilities.items()):
         blist = batches_by_fac.get(fid, [])
@@ -301,7 +266,71 @@ def load_optimization_context(
             "next_po_days": next_po_day if pos else None,
             **surp_info,
         }
+    return {
+        "recipient_need": recipient_need,
+        "donor_surplus": donor_surplus,
+        "gross_demand": gross_demand,
+        "usable_map": usable_map,
+        "facility_profiles": facility_profiles,
+        "rejected_donors": rejected_donors,
+    }
 
+
+def load_optimization_context(
+    db: Session,
+    medicine_id: str,
+    *,
+    as_of: Optional[dt.date] = None,
+    horizon_days: int = 14,
+    supplier_delay_days: int = 0,
+    excluded_donors: Optional[Set[str]] = None,
+    recalled_batches: Optional[Set[str]] = None,
+    unreliable_facilities: Optional[Set[str]] = None,
+) -> OptimizationContext:
+    """Load facility inventory, demand forecasts, and RippleGuard donor surplus/need profiles."""
+    sim_date = as_of or settings.sim_date
+    med = db.get(Medicine, medicine_id)
+    if med is None:
+        raise ValueError(f"Unknown medicine_id: {medicine_id}")
+
+    facilities = {f.facility_id: f for f in db.scalars(select(Facility)).all() if f.active}
+    reserves = {
+        r.facility_id: r.reserve_qty
+        for r in db.scalars(select(EmergencyReserve).where(EmergencyReserve.medicine_id == medicine_id)).all()
+    }
+    forecasts = {
+        f.facility_id: f
+        for f in db.scalars(
+            select(DemandForecast).where(
+                DemandForecast.as_of_date == sim_date,
+                DemandForecast.medicine_id == medicine_id,
+                DemandForecast.horizon_days == horizon_days,
+            )
+        ).all()
+    }
+    alerts = {
+        a.facility_id: a
+        for a in db.scalars(
+            select(StockoutAlert).where(StockoutAlert.as_of_date == sim_date, StockoutAlert.medicine_id == medicine_id)
+        ).all()
+    }
+    routes = {(r.from_facility_id, r.to_facility_id): r for r in db.scalars(select(TransportRoute)).all()}
+    pos_by_fac = _load_purchase_orders(db, medicine_id, sim_date, supplier_delay_days)
+    all_batches = list(db.scalars(select(InventoryBatch).where(InventoryBatch.medicine_id == medicine_id)).all())
+    batches_by_fac, excluded_batches = _partition_batches(all_batches, sim_date, recalled_batches or set())
+
+    profiles = _compute_facility_supply_profiles(
+        facilities=facilities,
+        batches_by_fac=batches_by_fac,
+        reserves=reserves,
+        forecasts=forecasts,
+        pos_by_fac=pos_by_fac,
+        sim_date=sim_date,
+        horizon_days=horizon_days,
+        prot_days=max(settings.donor_protection_days, _MIN_PROTECTION_DAYS),
+        excl_donors=excluded_donors or set(),
+        unrel_facs=unreliable_facilities or set(),
+    )
     return OptimizationContext(
         medicine=med,
         sim_date=sim_date,
@@ -311,12 +340,7 @@ def load_optimization_context(
         routes=routes,
         batches_by_fac=batches_by_fac,
         excluded_batches=excluded_batches,
-        recipient_need=recipient_need,
-        donor_surplus=donor_surplus,
-        gross_demand=gross_demand,
-        usable_map=usable_map,
-        facility_profiles=facility_profiles,
-        rejected_donors=rejected_donors,
+        **profiles,
     )
 
 

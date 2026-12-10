@@ -166,79 +166,76 @@ def _validate_expiry_field(raw_exp: Any, row_errs: List[str]) -> Tuple[Optional[
         return None, exp_raw, True
 
 
-def _validate_single_row(
-    idx: int,
-    row: Dict[str, Any],
+def _build_failed_row_outcome(
     *,
-    as_of: dt.date,
-    facilities: set[str],
-    medicines: Dict[str, Medicine],
-    existing_batches: set[str],
-    seen_batch_ids: set[str],
-    strict_quality: bool,
+    idx: int,
+    fid: str,
+    mid: str,
+    bid: str,
+    parsed_qty: Optional[int],
+    exp_date: Optional[dt.date],
+    exp_raw: str,
+    qual: str,
+    row_errs: List[str],
+    suggested: Dict[str, Any],
+    is_duplicate: bool,
+    needs_review: bool,
 ) -> Dict[str, Any]:
-    fid = "" if row.get("facility_id") is None else str(row.get("facility_id", "")).strip().upper()
-    mid = "" if row.get("medicine_id") is None else str(row.get("medicine_id", "")).strip().upper()
-    bid = "" if row.get("batch_id") is None else str(row.get("batch_id", "")).strip()
-    raw_suggested = row.get("suggested_candidates")
-    suggested: Dict[str, Any] = dict(raw_suggested) if isinstance(raw_suggested, dict) else {}
-
-    row_errs: List[str] = []
-    needs_review = bool(row.get("human_verification_required"))
-    if needs_review:
-        row_errs.append("Uncertain OCR reading — human verification required")
-
-    qual, qual_review = _validate_quality_field(row.get("quality_status"), strict_quality=strict_quality, row_errs=row_errs)
-    id_review = _validate_identifier_fields(fid, mid, suggested, facilities, medicines, row_errs)
-    is_duplicate, batch_review = _validate_batch_identity(bid, seen_batch_ids, existing_batches, row_errs)
-    parsed_qty, qty_review = _validate_quantity_field(row.get("quantity"), row_errs)
-    exp_date, exp_raw, exp_review = _validate_expiry_field(row.get("expiry_date"), row_errs)
-    needs_review = needs_review or qual_review or id_review or batch_review or qty_review or exp_review
-
-    expired_on_arrival = bool(exp_date is not None and exp_date <= as_of)
-    restricted_quality = qual in ("recalled", "quarantined", "damaged")
-    transferable_safe = (not row_errs) and (qual == "usable") and (not expired_on_arrival)
-
-    if row_errs:
-        disposition = "duplicate" if is_duplicate else ("review" if needs_review else "invalid")
-        error_entry = {"row": idx, "batch_id": bid, "disposition": disposition, "errors": row_errs}
-        review_entry = (
-            {
-                "row": idx,
-                "facility_id": fid or None,
-                "medicine_id": mid or None,
-                "batch_id": bid or None,
-                "quantity": parsed_qty,
-                "expiry_date": exp_date.isoformat() if exp_date else (exp_raw or None),
-                "quality_status": qual or None,
-                "reasons": row_errs,
-                **({"suggested_candidates": suggested} if suggested else {}),
-            }
-            if needs_review
-            else None
-        )
-        extracted_entry = {
+    disposition = "duplicate" if is_duplicate else ("review" if needs_review else "invalid")
+    exp_repr = exp_date.isoformat() if exp_date else (exp_raw or None)
+    error_entry = {"row": idx, "batch_id": bid, "disposition": disposition, "errors": row_errs}
+    review_entry = (
+        {
+            "row": idx,
             "facility_id": fid or None,
             "medicine_id": mid or None,
             "batch_id": bid or None,
             "quantity": parsed_qty,
-            "expiry_date": exp_date.isoformat() if exp_date else (exp_raw or None),
+            "expiry_date": exp_repr,
             "quality_status": qual or None,
-            "disposition": disposition,
-            "transferable_safe": False,
-            "errors": row_errs,
+            "reasons": row_errs,
             **({"suggested_candidates": suggested} if suggested else {}),
         }
-        return {
-            "duplicate_bid": bid if is_duplicate else None,
-            "error_entry": error_entry,
-            "review_entry": review_entry,
-            "valid_entry": None,
-            "restricted_entry": None,
-            "extracted_entry": extracted_entry,
-        }
+        if needs_review
+        else None
+    )
+    extracted_entry = {
+        "facility_id": fid or None,
+        "medicine_id": mid or None,
+        "batch_id": bid or None,
+        "quantity": parsed_qty,
+        "expiry_date": exp_repr,
+        "quality_status": qual or None,
+        "disposition": disposition,
+        "transferable_safe": False,
+        "errors": row_errs,
+        **({"suggested_candidates": suggested} if suggested else {}),
+    }
+    return {
+        "duplicate_bid": bid if is_duplicate else None,
+        "error_entry": error_entry,
+        "review_entry": review_entry,
+        "valid_entry": None,
+        "restricted_entry": None,
+        "extracted_entry": extracted_entry,
+    }
 
-    med = medicines[mid]
+
+def _build_valid_row_outcome(
+    *,
+    idx: int,
+    fid: str,
+    mid: str,
+    bid: str,
+    parsed_qty: Optional[int],
+    exp_date: Optional[dt.date],
+    qual: str,
+    as_of: dt.date,
+    med: Medicine,
+    expired_on_arrival: bool,
+    restricted_quality: bool,
+    transferable_safe: bool,
+) -> Dict[str, Any]:
     if exp_date is None or parsed_qty is None:
         raise ValueError(f"Validated row {idx} missing expiry_date or quantity")
     restriction_reasons: List[str] = []
@@ -279,6 +276,71 @@ def _validate_single_row(
         "restricted_entry": valid_entry if restriction_reasons else None,
         "extracted_entry": extracted_entry,
     }
+
+
+def _validate_single_row(
+    idx: int,
+    row: Dict[str, Any],
+    *,
+    as_of: dt.date,
+    facilities: set[str],
+    medicines: Dict[str, Medicine],
+    existing_batches: set[str],
+    seen_batch_ids: set[str],
+    strict_quality: bool,
+) -> Dict[str, Any]:
+    fid = "" if row.get("facility_id") is None else str(row.get("facility_id", "")).strip().upper()
+    mid = "" if row.get("medicine_id") is None else str(row.get("medicine_id", "")).strip().upper()
+    bid = "" if row.get("batch_id") is None else str(row.get("batch_id", "")).strip()
+    raw_suggested = row.get("suggested_candidates")
+    suggested: Dict[str, Any] = dict(raw_suggested) if isinstance(raw_suggested, dict) else {}
+
+    row_errs: List[str] = []
+    needs_review = bool(row.get("human_verification_required"))
+    if needs_review:
+        row_errs.append("Uncertain OCR reading — human verification required")
+
+    qual, qual_review = _validate_quality_field(row.get("quality_status"), strict_quality=strict_quality, row_errs=row_errs)
+    id_review = _validate_identifier_fields(fid, mid, suggested, facilities, medicines, row_errs)
+    is_duplicate, batch_review = _validate_batch_identity(bid, seen_batch_ids, existing_batches, row_errs)
+    parsed_qty, qty_review = _validate_quantity_field(row.get("quantity"), row_errs)
+    exp_date, exp_raw, exp_review = _validate_expiry_field(row.get("expiry_date"), row_errs)
+    needs_review = needs_review or qual_review or id_review or batch_review or qty_review or exp_review
+
+    expired_on_arrival = bool(exp_date is not None and exp_date <= as_of)
+    restricted_quality = qual in ("recalled", "quarantined", "damaged")
+    transferable_safe = (not row_errs) and (qual == "usable") and (not expired_on_arrival)
+
+    if row_errs:
+        return _build_failed_row_outcome(
+            idx=idx,
+            fid=fid,
+            mid=mid,
+            bid=bid,
+            parsed_qty=parsed_qty,
+            exp_date=exp_date,
+            exp_raw=exp_raw,
+            qual=qual,
+            row_errs=row_errs,
+            suggested=suggested,
+            is_duplicate=is_duplicate,
+            needs_review=needs_review,
+        )
+
+    return _build_valid_row_outcome(
+        idx=idx,
+        fid=fid,
+        mid=mid,
+        bid=bid,
+        parsed_qty=parsed_qty,
+        exp_date=exp_date,
+        qual=qual,
+        as_of=as_of,
+        med=medicines[mid],
+        expired_on_arrival=expired_on_arrival,
+        restricted_quality=restricted_quality,
+        transferable_safe=transferable_safe,
+    )
 
 
 def validate_structured_rows(

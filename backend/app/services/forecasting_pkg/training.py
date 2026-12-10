@@ -216,8 +216,16 @@ def safe_retrain_forecaster(
         mae = candidate["metrics"][candidate["best_model_name"]]["val_mae"]
         with _promotion_lock:
             eval_path = directory / "model_evaluation.json"
-            previous = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.exists() else None
-            previous_mae = previous["metrics"][previous["best_model_name"]]["val_mae"] if previous else None
+            try:
+                loaded_prev = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.exists() else None
+                previous = loaded_prev if isinstance(loaded_prev, dict) else None
+            except (OSError, ValueError):
+                previous = None
+            previous_mae = (
+                previous.get("metrics", {}).get(previous.get("best_model_name", ""), {}).get("val_mae")
+                if previous
+                else None
+            )
             accepted = force_replace or previous_mae is None or mae <= previous_mae + 1e-6
             if accepted:
                 for name in ("demand_forecaster.joblib", "model_evaluation.json"):

@@ -351,10 +351,15 @@ def test_local_register_image_preview(p2_env):
 
     from PIL import Image, ImageDraw, ImageFont
 
-    font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/arial.ttf"
+    font_candidates = [
+        Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/arial.ttf",
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+    ]
+    font = next((cand for cand in font_candidates if cand.is_file()), None)
     tess = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Tesseract-OCR/tesseract.exe"
-    if not font.exists() or not (shutil.which("tesseract") or tess.exists()):
-        pytest.skip("Local register OCR fixture requires Arial and Tesseract")
+    if font is None or not (shutil.which("tesseract") or tess.exists()):
+        pytest.skip("Local register OCR fixture requires a sans-serif TrueType font and Tesseract")
     image = Image.new("RGB", (1700, 160), "white")
     ImageDraw.Draw(image).text((30, 30), "F001 M001 B-OCR-TEST 35 2027-10-01 usable",
                                font=ImageFont.truetype(str(font), 40), fill="black")

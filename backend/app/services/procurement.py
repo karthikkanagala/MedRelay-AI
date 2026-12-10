@@ -220,6 +220,52 @@ def _build_facility_procurement_item(
     }
 
 
+def _load_usable_batches_and_pos(
+    db: Session,
+    sim_date: dt.date,
+    planning_horizon_days: int,
+) -> Tuple[Dict[Tuple[str, str], int], Dict[Tuple[str, str], int]]:
+    batches_by_fm: Dict[Tuple[str, str], int] = {}
+    for b in db.scalars(select(InventoryBatch)).all():
+        if b.quality_status == "usable" and b.expiry_date > sim_date:
+            batches_by_fm[(b.facility_id, b.medicine_id)] = batches_by_fm.get((b.facility_id, b.medicine_id), 0) + max(
+                0, b.quantity - b.reserved_quantity
+            )
+
+    incoming_po_by_fm: Dict[Tuple[str, str], int] = {}
+    horizon_cutoff = sim_date + dt.timedelta(days=planning_horizon_days)
+    for po in db.scalars(select(PurchaseOrder).where(PurchaseOrder.status == "confirmed")).all():
+        if sim_date <= po.expected_arrival_date <= horizon_cutoff:
+            incoming_po_by_fm[(po.facility_id, po.medicine_id)] = (
+                incoming_po_by_fm.get((po.facility_id, po.medicine_id), 0) + po.quantity
+            )
+    return batches_by_fm, incoming_po_by_fm
+
+
+def _compute_transfer_offsets(
+    db: Session,
+    *,
+    meds_to_run: List[str],
+    facilities: Dict[str, Facility],
+    alerts: Dict[Tuple[str, str], StockoutAlert],
+    sim_date: dt.date,
+    medicine_filter: str | None,
+) -> Dict[Tuple[str, str], Tuple[int, float]]:
+    transfer_in_by_fm: Dict[Tuple[str, str], Tuple[int, float]] = {}
+    for mid in meds_to_run:
+        has_risk = any(
+            (a := alerts.get((fid, mid))) is not None and a.severity in ("CRITICAL", "HIGH", "MEDIUM")
+            for fid in facilities
+        )
+        if has_risk or medicine_filter == mid:
+            opt = optimize_redistribution_for_medicine(db, mid, as_of=sim_date, persist_proposals=False)
+            for tr in opt.get("transfers", []):
+                key = (tr["to_facility_id"], mid)
+                prev_q, prev_c = transfer_in_by_fm.get(key, (0, 0.0))
+                transfer_in_by_fm[key] = (prev_q + tr["quantity"], prev_c + tr["transfer_cost_inr"])
+    return transfer_in_by_fm
+
+
 def _load_procurement_inputs(
     db: Session,
     sim_date: dt.date,
@@ -248,34 +294,16 @@ def _load_procurement_inputs(
         (a.facility_id, a.medicine_id): a
         for a in db.scalars(select(StockoutAlert).where(StockoutAlert.as_of_date == sim_date)).all()
     }
-    batches_by_fm: Dict[Tuple[str, str], int] = {}
-    for b in db.scalars(select(InventoryBatch)).all():
-        if b.quality_status == "usable" and b.expiry_date > sim_date:
-            batches_by_fm[(b.facility_id, b.medicine_id)] = batches_by_fm.get((b.facility_id, b.medicine_id), 0) + max(
-                0, b.quantity - b.reserved_quantity
-            )
-
-    incoming_po_by_fm: Dict[Tuple[str, str], int] = {}
-    horizon_cutoff = sim_date + dt.timedelta(days=planning_horizon_days)
-    for po in db.scalars(select(PurchaseOrder).where(PurchaseOrder.status == "confirmed")).all():
-        if sim_date <= po.expected_arrival_date <= horizon_cutoff:
-            incoming_po_by_fm[(po.facility_id, po.medicine_id)] = (
-                incoming_po_by_fm.get((po.facility_id, po.medicine_id), 0) + po.quantity
-            )
-
+    batches_by_fm, incoming_po_by_fm = _load_usable_batches_and_pos(db, sim_date, planning_horizon_days)
     meds_to_run = [medicine_filter] if medicine_filter else sorted(medicines.keys())
-    transfer_in_by_fm: Dict[Tuple[str, str], Tuple[int, float]] = {}
-    for mid in meds_to_run:
-        has_risk = any(
-            (a := alerts.get((fid, mid))) is not None and a.severity in ("CRITICAL", "HIGH", "MEDIUM")
-            for fid in facilities
-        )
-        if has_risk or medicine_filter == mid:
-            opt = optimize_redistribution_for_medicine(db, mid, as_of=sim_date, persist_proposals=False)
-            for tr in opt.get("transfers", []):
-                key = (tr["to_facility_id"], mid)
-                prev_q, prev_c = transfer_in_by_fm.get(key, (0, 0.0))
-                transfer_in_by_fm[key] = (prev_q + tr["quantity"], prev_c + tr["transfer_cost_inr"])
+    transfer_in_by_fm = _compute_transfer_offsets(
+        db,
+        meds_to_run=meds_to_run,
+        facilities=facilities,
+        alerts=alerts,
+        sim_date=sim_date,
+        medicine_filter=medicine_filter,
+    )
 
     return {
         "facilities": facilities,

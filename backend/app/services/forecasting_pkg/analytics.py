@@ -6,7 +6,7 @@ import json
 import math
 from collections import deque
 from threading import Lock
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Sequence, Tuple
 
 import numpy as np
 from sqlalchemy import Integer, case, cast, func, select
@@ -33,6 +33,39 @@ def db_cache_key(db: Session) -> str:
     """Return a stable database bind key for cache isolation across test fixtures."""
     bind = db.get_bind()
     return str(bind.engine.url) if bind is not None else "default"
+
+
+def _aggregate_seasonal_rows(agg_rows: Sequence[Any]) -> Dict[str, Any]:
+    month_totals: Dict[int, List[int]] = {}
+    wkday_sum = wkday_cnt = wkend_sum = wkend_cnt = 0
+    monsoon_sum = monsoon_cnt = non_monsoon_sum = non_monsoon_cnt = 0
+    monsoon_months = {6, 7, 8, 9}
+
+    for m, wknd, sum_qty, cnt in agg_rows:
+        m_int, s_int, c_int = int(m), int(sum_qty or 0), int(cnt or 0)
+        bucket = month_totals.setdefault(m_int, [0, 0])
+        bucket[0] += s_int
+        bucket[1] += c_int
+        if wknd:
+            wkend_sum += s_int
+            wkend_cnt += c_int
+        else:
+            wkday_sum += s_int
+            wkday_cnt += c_int
+        if m_int in monsoon_months:
+            monsoon_sum += s_int
+            monsoon_cnt += c_int
+        else:
+            non_monsoon_sum += s_int
+            non_monsoon_cnt += c_int
+
+    return {
+        "month_totals": month_totals,
+        "wkday_mean": (wkday_sum / wkday_cnt) if wkday_cnt else 0.0,
+        "wkend_mean": (wkend_sum / wkend_cnt) if wkend_cnt else 0.0,
+        "monsoon_mean": (monsoon_sum / monsoon_cnt) if monsoon_cnt else 0.0,
+        "non_monsoon_mean": (non_monsoon_sum / non_monsoon_cnt) if non_monsoon_cnt else 0.0,
+    }
 
 
 def analyze_seasonal_demand(db: Session, *, medicine_id: str | None = None, facility_id: str | None = None) -> Dict[str, Any]:
@@ -68,34 +101,11 @@ def analyze_seasonal_demand(db: Session, *, medicine_id: str | None = None, faci
         return {"monthly_profile": [], "weekday_vs_weekend": {}, "limitation_warning": "No observed demand rows."}
 
     observed_days = db.scalar(select(func.count(func.distinct(HistoricalDemand.date))).where(*filters)) or 0
-
-    month_totals: Dict[int, List[int]] = {}
-    wkday_sum = wkday_cnt = wkend_sum = wkend_cnt = 0
-    monsoon_sum = monsoon_cnt = non_monsoon_sum = non_monsoon_cnt = 0
-    monsoon_months = {6, 7, 8, 9}
-
-    for m, wknd, sum_qty, cnt in agg_rows:
-        m_int, s_int, c_int = int(m), int(sum_qty or 0), int(cnt or 0)
-        bucket = month_totals.setdefault(m_int, [0, 0])
-        bucket[0] += s_int
-        bucket[1] += c_int
-        if wknd:
-            wkend_sum += s_int
-            wkend_cnt += c_int
-        else:
-            wkday_sum += s_int
-            wkday_cnt += c_int
-        if m_int in monsoon_months:
-            monsoon_sum += s_int
-            monsoon_cnt += c_int
-        else:
-            non_monsoon_sum += s_int
-            non_monsoon_cnt += c_int
-
-    wkday_mean = (wkday_sum / wkday_cnt) if wkday_cnt else 0.0
-    wkend_mean = (wkend_sum / wkend_cnt) if wkend_cnt else 0.0
-    monsoon_mean = (monsoon_sum / monsoon_cnt) if monsoon_cnt else 0.0
-    non_monsoon_mean = (non_monsoon_sum / non_monsoon_cnt) if non_monsoon_cnt else 0.0
+    agg = _aggregate_seasonal_rows(agg_rows)
+    wkday_mean = agg["wkday_mean"]
+    wkend_mean = agg["wkend_mean"]
+    monsoon_mean = agg["monsoon_mean"]
+    non_monsoon_mean = agg["non_monsoon_mean"]
 
     result = {
         "medicine_id": medicine_id or "ALL",
@@ -109,7 +119,7 @@ def analyze_seasonal_demand(db: Session, *, medicine_id: str | None = None, faci
                 "total_demand": s_int,
                 "observations": c_int,
             }
-            for m_int, (s_int, c_int) in sorted(month_totals.items())
+            for m_int, (s_int, c_int) in sorted(agg["month_totals"].items())
         ],
         "weekday_vs_weekend": {
             "weekday_mean": round(wkday_mean, 3),
@@ -250,6 +260,51 @@ def get_shortage_risk_heatmap(db: Session, sim_date: dt.date | None = None) -> D
     }
 
 
+def _build_point_feature_vector(
+    vals: List[float],
+    *,
+    as_of: dt.date,
+    enc: Dict[str, Any],
+    fac: Facility,
+    med: Medicine,
+) -> Dict[str, float]:
+    valid = [v for v in vals if not math.isnan(v)]
+    fallback = float(np.mean(valid[-7:])) if valid else 1.0
+
+    def _lag(k: int) -> float:
+        return float(vals[-k]) if len(vals) >= k and not math.isnan(vals[-k]) else fallback
+
+    r7 = [v for v in vals[-7:] if not math.isnan(v)]
+    r14 = [v for v in vals[-14:] if not math.isnan(v)]
+    r28 = [v for v in vals[-28:] if not math.isnan(v)]
+    doy = as_of.timetuple().tm_yday
+    dow = as_of.weekday()
+    return {
+        "lag_1": _lag(1),
+        "lag_2": _lag(2),
+        "lag_3": _lag(3),
+        "lag_7": _lag(7),
+        "lag_14": _lag(14),
+        "lag_28": _lag(28),
+        "roll_mean_7": float(np.mean(r7)) if r7 else fallback,
+        "roll_mean_14": float(np.mean(r14)) if r14 else fallback,
+        "roll_mean_28": float(np.mean(r28)) if r28 else fallback,
+        "roll_std_7": float(np.std(r7, ddof=1)) if len(r7) >= 2 else 0.0,
+        "roll_std_14": float(np.std(r14, ddof=1)) if len(r14) >= 2 else 0.0,
+        "dow": float(dow),
+        "is_weekend": float(1 if dow >= 5 else 0),
+        "doy_sin": math.sin(2 * math.pi * (doy - 170) / 365.0),
+        "doy_cos": math.cos(2 * math.pi * (doy - 170) / 365.0),
+        "month": float(as_of.month),
+        "fac_idx": float(enc["fac_map"][fac.facility_id]),
+        "med_idx": float(enc["med_map"][med.medicine_id]),
+        "fac_type_idx": float(enc["ftype_map"][fac.facility_type]),
+        "area_urban": float(1 if fac.area_type == "urban" else 0),
+        "med_crit": float(med.demo_criticality),
+        "med_form_idx": float(enc["mform_map"][med.formulation]),
+    }
+
+
 def explain_forecast_features(
     db: Session,
     facility_id: str,
@@ -260,7 +315,6 @@ def explain_forecast_features(
     """F055: XGBoost feature gain + local sensitivity attribution (explicitly not causal proof)."""
     bundle = bundle_loader(db)
     xgb: XGBRegressor = bundle["xgb_model"]
-    enc = bundle["encodings"]
     fac = db.get(Facility, facility_id)
     med = db.get(Medicine, medicine_id)
     if not fac or not med:
@@ -279,41 +333,7 @@ def explain_forecast_features(
         .order_by(HistoricalDemand.date)
     ).all()
     vals = [float("nan") if r is None else float(r) for _, r in rows]
-    valid = [v for v in vals if not math.isnan(v)]
-    fallback = float(np.mean(valid[-7:])) if valid else 1.0
-
-    def _lag(k: int) -> float:
-        return float(vals[-k]) if len(vals) >= k and not math.isnan(vals[-k]) else fallback
-
-    r7 = [v for v in vals[-7:] if not math.isnan(v)]
-    r14 = [v for v in vals[-14:] if not math.isnan(v)]
-    r28 = [v for v in vals[-28:] if not math.isnan(v)]
-    doy = as_of.timetuple().tm_yday
-    dow = as_of.weekday()
-    feature_vec = {
-        "lag_1": _lag(1),
-        "lag_2": _lag(2),
-        "lag_3": _lag(3),
-        "lag_7": _lag(7),
-        "lag_14": _lag(14),
-        "lag_28": _lag(28),
-        "roll_mean_7": float(np.mean(r7)) if r7 else fallback,
-        "roll_mean_14": float(np.mean(r14)) if r14 else fallback,
-        "roll_mean_28": float(np.mean(r28)) if r28 else fallback,
-        "roll_std_7": float(np.std(r7, ddof=1)) if len(r7) >= 2 else 0.0,
-        "roll_std_14": float(np.std(r14, ddof=1)) if len(r14) >= 2 else 0.0,
-        "dow": float(dow),
-        "is_weekend": float(1 if dow >= 5 else 0),
-        "doy_sin": math.sin(2 * math.pi * (doy - 170) / 365.0),
-        "doy_cos": math.cos(2 * math.pi * (doy - 170) / 365.0),
-        "month": float(as_of.month),
-        "fac_idx": float(enc["fac_map"][facility_id]),
-        "med_idx": float(enc["med_map"][medicine_id]),
-        "fac_type_idx": float(enc["ftype_map"][fac.facility_type]),
-        "area_urban": float(1 if fac.area_type == "urban" else 0),
-        "med_crit": float(med.demo_criticality),
-        "med_form_idx": float(enc["mform_map"][med.formulation]),
-    }
+    feature_vec = _build_point_feature_vector(vals, as_of=as_of, enc=bundle["encodings"], fac=fac, med=med)
 
     base_x = np.array([[feature_vec[c] for c in FEATURE_COLS]], dtype=float)
     base_pred = float(max(0.0, xgb.predict(base_x)[0]))
@@ -352,7 +372,11 @@ def explain_forecast_features(
 def get_model_monitoring_status(db: Session) -> Dict[str, Any]:
     """F080: Monitor forecast accuracy, demand drift, and retrain safety gating."""
     eval_path = settings.artifacts_path / "model_evaluation.json"
-    eval_info = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.exists() else {}
+    try:
+        loaded = json.loads(eval_path.read_text(encoding="utf-8"))
+        eval_info: Dict[str, Any] = loaded if isinstance(loaded, dict) else {}
+    except (OSError, ValueError):
+        eval_info = {}
     as_of = settings.sim_date
     alerts = db.scalars(select(StockoutAlert).where(StockoutAlert.as_of_date == as_of)).all()
     anomalies = [a for a in alerts if a.anomaly_flag]

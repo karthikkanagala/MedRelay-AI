@@ -54,7 +54,13 @@ def get_model_evaluation(
     path = settings.artifacts_path / "model_evaluation.json"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Model evaluation not yet generated")
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Model evaluation metadata is unreadable") from exc
+    if not isinstance(loaded, dict):
+        raise HTTPException(status_code=503, detail="Model evaluation metadata is invalid")
+    return loaded
 
 
 @router.post("/api/forecasts/retrain", response_model=GenericPayloadResponse)

@@ -41,6 +41,7 @@ from backend.app.services.governance import create_transfer_proposal, transition
 from backend.app.services.rate_limit import limit_requests
 from backend.app.services.redistribution import optimize_redistribution_for_medicine
 from backend.app.services.safety_validator import verify_transfer_safety
+from backend.app.services.serializers import serialize_transfer_proposal
 
 router = APIRouter(tags=["ExpiryShield, Redistribution & Governance"])
 
@@ -125,43 +126,10 @@ def list_transfer_proposals(
     for item in db.scalars(select(TransferItem).where(TransferItem.proposal_id.in_(prop_ids))).all():
         items_by_prop.setdefault(item.proposal_id, []).append(item)
 
-    out = []
-    for p in props:
-        med = medicines[p.medicine_id]
-        items = items_by_prop.get(p.proposal_id, [])
-        out.append(
-            {
-                "proposal_id": p.proposal_id,
-                "from_facility_id": p.from_facility_id,
-                "from_facility_name": facilities.get(p.from_facility_id, p.from_facility_id),
-                "to_facility_id": p.to_facility_id,
-                "to_facility_name": facilities.get(p.to_facility_id, p.to_facility_id),
-                "medicine_id": p.medicine_id,
-                "medicine_name": f"{med.generic_name} {med.strength}",
-                "route_id": p.route_id,
-                "quantity": p.quantity,
-                "status": p.status,
-                "transfer_cost_inr": p.transfer_cost_inr,
-                "expiry_rescue_units": p.expiry_rescue_units,
-                "solver_status": p.solver_status,
-                "safety_verified": p.safety_verified,
-                "safety_report": json.loads(p.safety_report_json),
-                "explanation": json.loads(p.explanation_json),
-                "created_by": p.created_by,
-                "approved_by": p.approved_by,
-                "created_at": p.created_at.isoformat(),
-                "updated_at": p.updated_at.isoformat(),
-                "items": [
-                    {
-                        "batch_id": it.batch_id,
-                        "quantity": it.quantity,
-                        "expiry_date": it.expiry_date.isoformat(),
-                    }
-                    for it in items
-                ],
-            }
-        )
-    return out
+    return [
+        serialize_transfer_proposal(p, items_by_prop.get(p.proposal_id, []), facilities, medicines)
+        for p in props
+    ]
 
 
 @router.post("/api/redistribution/proposals", response_model=CreateTransferProposalResponse)
