@@ -1,11 +1,16 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Activity, CheckCircle2, Play, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { ErrorPanel, LoadingPanel, PageHeader } from "../components/Badges";
 import { formatINR } from "../utils/format";
-import type { Medicine } from "../types";
+import type {
+  Medicine,
+  PlanBResponse,
+  ProactiveRepositioningResponse,
+  RedistributionOptimizeResponse,
+} from "../types";
 
 export const RedistributionPage: React.FC = () => {
   const { user } = useAuth();
@@ -14,9 +19,9 @@ export const RedistributionPage: React.FC = () => {
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [params] = useSearchParams();
   const [medId, setMedId] = useState(params.get("medicine_id") || "M001");
-  const [result, setResult] = useState<any>(null);
-  const [proactive, setProactive] = useState<any>(null);
-  const [planB, setPlanB] = useState<any>(null);
+  const [result, setResult] = useState<RedistributionOptimizeResponse | null>(null);
+  const [proactive, setProactive] = useState<ProactiveRepositioningResponse | null>(null);
+  const [planB, setPlanB] = useState<PlanBResponse | null>(null);
   const [closedRoute, setClosedRoute] = useState("R-F003-F001");
   const [declinedDonor, setDeclinedDonor] = useState("");
   const [loading, setLoading] = useState(false);
@@ -25,32 +30,32 @@ export const RedistributionPage: React.FC = () => {
 
   useEffect(() => {
     apiFetch<Medicine[]>("/api/medicines").then(setMedicines).catch(() => {});
-    apiFetch("/api/redistribution/proactive?horizon_days=10").then(setProactive).catch(() => {});
+    apiFetch<ProactiveRepositioningResponse>("/api/redistribution/proactive?horizon_days=10").then(setProactive).catch(() => {});
   }, []);
 
-  const runOptimizer = async (persist: boolean) => {
+  const runOptimizer = useCallback(async (persist: boolean) => {
     setLoading(true);
     setError(null);
     setPersistedMsg(null);
     try {
-      const res = await apiFetch("/api/redistribution/optimize", {
+      const res = await apiFetch<RedistributionOptimizeResponse>("/api/redistribution/optimize", {
         method: "POST",
         body: JSON.stringify({ medicine_id: medId, horizon_days: 14, persist_proposals: persist }),
       });
       setResult(res);
       if (persist) {
         const suffix = user?.role === "demo_reviewer" ? " (Isolated Demo Sandbox — shared server inventory untouched)" : "";
-        setPersistedMsg(`Saved ${(res as any).proposals_created} transfer proposal(s) to Approvals & Safety queue.${suffix}`);
+        setPersistedMsg(`Saved ${res.proposals_created ?? 0} transfer proposal(s) to Approvals & Safety queue.${suffix}`);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Optimization failed");
     } finally {
       setLoading(false);
     }
-  };
+  }, [medId, user?.role]);
 
   const runPlanB = async () => {
-    const res = await apiFetch("/api/redistribution/plan-b", {
+    const res = await apiFetch<PlanBResponse>("/api/redistribution/plan-b", {
       method: "POST",
       body: JSON.stringify({
         medicine_id: medId,
@@ -63,9 +68,9 @@ export const RedistributionPage: React.FC = () => {
   };
 
   useEffect(() => {
-    runOptimizer(false);
+    void runOptimizer(false);
     setPlanB(null);
-  }, [medId]);
+  }, [runOptimizer]);
 
   return (
     <div className="space-y-6">
@@ -138,7 +143,7 @@ export const RedistributionPage: React.FC = () => {
 
           <div className="space-y-4">
             <h2 className="text-base font-bold">Recommended Safe Transfers ({result.transfers.length})</h2>
-            {result.transfers.map((tr: any) => (
+            {result.transfers.map((tr) => (
               <div key={tr.proposal_id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                   <div>
@@ -162,7 +167,7 @@ export const RedistributionPage: React.FC = () => {
                   </div>
                   <div>
                     <div className="font-semibold mb-1">Batch Allocations (FEFO):</div>
-                    {tr.items.map((it: any) => (
+                    {tr.items.map((it) => (
                       <div key={it.batch_id} className="font-mono text-[11px] flex justify-between">
                         <span>{it.batch_id} (exp {it.expiry_date})</span>
                         <span className="font-bold">{it.quantity} u</span>
@@ -223,7 +228,7 @@ export const RedistributionPage: React.FC = () => {
                 </div>
               </div>
               <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-                {proactive.candidates.slice(0, 6).map((c: any) => (
+                {proactive.candidates.slice(0, 6).map((c) => (
                   <div key={`${c.facility_id}-${c.medicine_id}`} className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold">{c.facility_id} · {c.medicine_id}</span>
@@ -233,7 +238,7 @@ export const RedistributionPage: React.FC = () => {
                     </div>
                     <div className="text-[11px] text-slate-500 truncate">{c.facility_name} — {c.medicine_name}</div>
                     <div className="text-[11px]">
-                      {c.proactive_transfers?.length > 0 ? (
+                      {c.proactive_transfers && c.proactive_transfers.length > 0 ? (
                         <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
                           Suggested donor: {c.proactive_transfers[0].from_facility_id} (+{c.proactive_transfers[0].quantity} u)
                         </span>
@@ -258,7 +263,7 @@ export const RedistributionPage: React.FC = () => {
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
               <h2 className="text-sm font-bold mb-3">Rejected or Capped Candidate Donors (F056)</h2>
               <div className="space-y-2 text-xs">
-                {result.rejected_donors.slice(0, 8).map((rej: any, idx: number) => (
+                {result.rejected_donors.slice(0, 8).map((rej, idx) => (
                   <div key={idx} className="flex items-start gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800">
                     <CheckCircle2 className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                     <div>

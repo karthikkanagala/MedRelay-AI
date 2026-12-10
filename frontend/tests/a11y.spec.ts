@@ -38,10 +38,7 @@ test("Accessibility (axe-core WCAG 2.2 AA), keyboard navigation, and responsive 
     const res = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
       .analyze();
-    const seriousOrCritical = res.violations.filter(
-      (v) => v.impact === "critical" || v.impact === "serious"
-    );
-    expect(seriousOrCritical, `${label} had axe violations`).toEqual([]);
+    expect(res.violations, `${label} had axe violations`).toEqual([]);
   };
 
   // Landing & Login (Desktop Light)
@@ -79,8 +76,8 @@ test("Accessibility (axe-core WCAG 2.2 AA), keyboard navigation, and responsive 
   await expect(page.locator("html")).toHaveClass(/dark/);
   await scan("/command-centre (Desktop Dark)");
 
-  // Responsive viewport checks (768px, 375px, 320px) + no horizontal overflow
-  for (const width of [768, 375, 320]) {
+  // Responsive & 200% zoom reflow viewport checks (640px CSS = 1280px@200%, 768px, 375px, 320px) + no horizontal overflow
+  for (const width of [640, 768, 375, 320]) {
     await page.setViewportSize({ width, height: 812 });
     await page.goto("/command-centre", { waitUntil: "networkidle" });
     await page.waitForTimeout(200);

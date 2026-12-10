@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, FileSpreadsheet, ShieldX, Upload } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { useAuth } from "../context/AuthContext";
@@ -67,7 +67,7 @@ export const InventoryPage: React.FC = () => {
   const [recallTarget, setRecallTarget] = useState<string | null>(null);
   const [recallReason, setRecallReason] = useState("Quality inspection hold");
 
-  const load = () => {
+  const load = useCallback(() => {
     setLoading(true);
     setError(null);
     const params = new URLSearchParams();
@@ -85,7 +85,7 @@ export const InventoryPage: React.FC = () => {
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  };
+  }, [facFilter, medFilter, statusFilter]);
 
   useEffect(() => {
     Promise.all([apiFetch<Facility[]>("/api/facilities"), apiFetch<Medicine[]>("/api/medicines")])
@@ -98,7 +98,7 @@ export const InventoryPage: React.FC = () => {
 
   useEffect(() => {
     load();
-  }, [facFilter, medFilter, statusFilter]);
+  }, [load]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

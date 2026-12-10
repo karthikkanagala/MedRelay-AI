@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { QrCode, RefreshCw, ShieldAlert, ShieldCheck, Upload, WifiOff } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { ErrorPanel, LoadingPanel, PageHeader, StatusBadge } from "../components/Badges";
 import { clearOfflineRecords, listOfflineRecords, OfflineRecord, queueOfflineRecord } from "../utils/offlineStore";
+import type { OfflineSyncResponse, QrDecodeResponse, SmartImportPreviewResponse } from "../types";
 
 interface BatchSnapshot {
   batch_id: string;
@@ -50,12 +51,12 @@ export const TrustStockPage: React.FC = () => {
 
   // SmartImport state
   const [ocrMode, setOcrMode] = useState<"auto" | "tesseract" | "gemini">("auto");
-  const [importPreview, setImportPreview] = useState<any>(null);
+  const [importPreview, setImportPreview] = useState<SmartImportPreviewResponse | null>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
 
   // QR Decode state
   const [qrInput, setQrInput] = useState("MEDRELAY|B-NEW-QR-01|F001|M001|40|2027-09-15|usable");
-  const [qrResult, setQrResult] = useState<any>(null);
+  const [qrResult, setQrResult] = useState<QrDecodeResponse | null>(null);
 
   // IndexedDB Offline Queue state
   const [offlineQueue, setOfflineQueue] = useState<OfflineRecord[]>([]);
@@ -67,9 +68,9 @@ export const TrustStockPage: React.FC = () => {
   });
   const syncInProgress = useRef(false);
   const [countError, setCountError] = useState("");
-  const [syncResult, setSyncResult] = useState<any>(null);
+  const [syncResult, setSyncResult] = useState<OfflineSyncResponse | null>(null);
 
-  const load = () => {
+  const load = useCallback(() => {
     setLoading(true);
     setError(null);
     apiFetch<BatchSnapshot[]>("/api/inventory/batches").then(rows => {
@@ -82,16 +83,16 @@ export const TrustStockPage: React.FC = () => {
       .then(setData)
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  };
+  }, [snapshotKey]);
 
-  const refreshQueue = () => {
+  const refreshQueue = useCallback(() => {
     listOfflineRecords().then(rows => setOfflineQueue(rows.filter(r => !r.recorded_by || r.recorded_by === user?.username))).catch(() => {});
-  };
+  }, [user?.username]);
 
   useEffect(() => {
     load();
     refreshQueue();
-  }, []);
+  }, [load, refreshQueue]);
 
   const handleSmartUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -100,7 +101,7 @@ export const TrustStockPage: React.FC = () => {
     const fd = new FormData();
     fd.append("file", file);
     try {
-      const res = await apiFetch(`/api/inventory/smart-import/preview?ocr_mode=${encodeURIComponent(ocrMode)}`, { method: "POST", body: fd });
+      const res = await apiFetch<SmartImportPreviewResponse>(`/api/inventory/smart-import/preview?ocr_mode=${encodeURIComponent(ocrMode)}`, { method: "POST", body: fd });
       setImportPreview(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "SmartImport failed");
@@ -121,7 +122,7 @@ export const TrustStockPage: React.FC = () => {
   };
 
   const handleQrDecode = async () => {
-    const res = await apiFetch("/api/inventory/qr-decode", {
+    const res = await apiFetch<QrDecodeResponse>("/api/inventory/qr-decode", {
       method: "POST",
       body: JSON.stringify({ payload_text: qrInput }),
     });
@@ -149,11 +150,11 @@ export const TrustStockPage: React.FC = () => {
     refreshQueue();
   };
 
-  const handleSyncOffline = async () => {
+  const handleSyncOffline = useCallback(async () => {
     if (!offlineQueue.length || syncInProgress.current) return;
     syncInProgress.current = true;
     try {
-      const res = await apiFetch<any>("/api/inventory/offline-sync", {
+      const res = await apiFetch<OfflineSyncResponse>("/api/inventory/offline-sync", {
         method: "POST",
         body: JSON.stringify({
           records: offlineQueue.map((r) => ({
@@ -167,14 +168,14 @@ export const TrustStockPage: React.FC = () => {
         }),
       });
       setSyncResult(res);
-      const doneIds = [...(res.synced || []), ...(res.skipped_idempotent || [])].map((x: any) => x.tx_id);
+      const doneIds = [...(res.synced || []), ...(res.skipped_idempotent || [])].map((x) => x.tx_id);
       await clearOfflineRecords(doneIds);
       refreshQueue();
       load();
     } finally {
       syncInProgress.current = false;
     }
-  };
+  }, [offlineQueue, refreshQueue, load]);
 
   useEffect(() => {
     const reconnect = () => {
@@ -182,7 +183,7 @@ export const TrustStockPage: React.FC = () => {
     };
     window.addEventListener("online", reconnect);
     return () => window.removeEventListener("online", reconnect);
-  }, [offlineQueue, canEdit]);
+  }, [canEdit, handleSyncOffline]);
 
   if (loading) return <LoadingPanel label="Calculating TrustStock & inspecting audit movements..." />;
 

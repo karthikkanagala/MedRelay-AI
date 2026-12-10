@@ -15,22 +15,35 @@ import { apiFetch } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { ErrorPanel, LoadingPanel, PageHeader, SeverityBadge } from "../components/Badges";
 import { formatDateIN } from "../utils/format";
-import type { Facility, Medicine } from "../types";
+import type {
+  CensoredEstimationResponse,
+  Facility,
+  ForecastExplainResponse,
+  ForecastSeriesResponse,
+  Medicine,
+  ModelEvaluationResponse,
+  ModelMonitoringResponse,
+  RiskHeatmapResponse,
+  SafeRetrainResponse,
+  SeasonalAnalysisResponse,
+} from "../types";
+
+type PredictiveTab = "forecast" | "heatmap" | "seasonal" | "censored" | "monitoring";
 
 export const PredictivePage: React.FC = () => {
   const { user } = useAuth();
-  const [tab, setTab] = useState<"forecast" | "heatmap" | "seasonal" | "censored" | "monitoring">("forecast");
+  const [tab, setTab] = useState<PredictiveTab>("forecast");
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [fid, setFid] = useState("F001");
   const [mid, setMid] = useState("M001");
-  const [evalData, setEvalData] = useState<any>(null);
-  const [seriesData, setSeriesData] = useState<any>(null);
-  const [explainData, setExplainData] = useState<any>(null);
-  const [heatmapData, setHeatmapData] = useState<any>(null);
-  const [seasonalData, setSeasonalData] = useState<any>(null);
-  const [censoredData, setCensoredData] = useState<any>(null);
-  const [monitorData, setMonitorData] = useState<any>(null);
+  const [evalData, setEvalData] = useState<ModelEvaluationResponse | null>(null);
+  const [seriesData, setSeriesData] = useState<ForecastSeriesResponse | null>(null);
+  const [explainData, setExplainData] = useState<ForecastExplainResponse | null>(null);
+  const [heatmapData, setHeatmapData] = useState<RiskHeatmapResponse | null>(null);
+  const [seasonalData, setSeasonalData] = useState<SeasonalAnalysisResponse | null>(null);
+  const [censoredData, setCensoredData] = useState<CensoredEstimationResponse | null>(null);
+  const [monitorData, setMonitorData] = useState<ModelMonitoringResponse | null>(null);
   const [retrainMsg, setRetrainMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +52,7 @@ export const PredictivePage: React.FC = () => {
     Promise.all([
       apiFetch<Facility[]>("/api/facilities"),
       apiFetch<Medicine[]>("/api/medicines"),
-      apiFetch("/api/forecasts/model-evaluation"),
+      apiFetch<ModelEvaluationResponse>("/api/forecasts/model-evaluation"),
     ])
       .then(([f, m, ev]) => {
         setFacilities(f);
@@ -54,8 +67,8 @@ export const PredictivePage: React.FC = () => {
     setError(null);
     if (tab === "forecast") {
       Promise.all([
-        apiFetch(`/api/forecasts/series?facility_id=${fid}&medicine_id=${mid}&days_back=45`),
-        apiFetch(`/api/forecasts/explain?facility_id=${fid}&medicine_id=${mid}`),
+        apiFetch<ForecastSeriesResponse>(`/api/forecasts/series?facility_id=${fid}&medicine_id=${mid}&days_back=45`),
+        apiFetch<ForecastExplainResponse>(`/api/forecasts/explain?facility_id=${fid}&medicine_id=${mid}`),
       ])
         .then(([s, ex]) => {
           setSeriesData(s);
@@ -64,21 +77,21 @@ export const PredictivePage: React.FC = () => {
         .catch((e) => setError(e.message))
         .finally(() => setLoading(false));
     } else if (tab === "heatmap") {
-      apiFetch("/api/forecasts/heatmap").then(setHeatmapData).catch((e) => setError(e.message)).finally(() => setLoading(false));
+      apiFetch<RiskHeatmapResponse>("/api/forecasts/heatmap").then(setHeatmapData).catch((e) => setError(e.message)).finally(() => setLoading(false));
     } else if (tab === "seasonal") {
-      apiFetch(`/api/forecasts/seasonal?medicine_id=${mid}`).then(setSeasonalData).catch((e) => setError(e.message)).finally(() => setLoading(false));
+      apiFetch<SeasonalAnalysisResponse>(`/api/forecasts/seasonal?medicine_id=${mid}`).then(setSeasonalData).catch((e) => setError(e.message)).finally(() => setLoading(false));
     } else if (tab === "censored") {
-      apiFetch("/api/forecasts/censored-estimation?limit=45").then(setCensoredData).catch((e) => setError(e.message)).finally(() => setLoading(false));
+      apiFetch<CensoredEstimationResponse>("/api/forecasts/censored-estimation?limit=45").then(setCensoredData).catch((e) => setError(e.message)).finally(() => setLoading(false));
     } else {
-      apiFetch("/api/models/monitoring").then(setMonitorData).catch((e) => setError(e.message)).finally(() => setLoading(false));
+      apiFetch<ModelMonitoringResponse>("/api/models/monitoring").then(setMonitorData).catch((e) => setError(e.message)).finally(() => setLoading(false));
     }
   }, [tab, fid, mid]);
 
   const handleSafeRetrain = async () => {
     setRetrainMsg(null);
-    const res = await apiFetch<any>("/api/models/safe-retrain", { method: "POST" });
+    const res = await apiFetch<SafeRetrainResponse>("/api/models/safe-retrain", { method: "POST" });
     setRetrainMsg(`${res.accepted ? "Accepted" : "Kept Existing"}: ${res.reason} (Val MAE: ${res.candidate_val_mae})`);
-    apiFetch("/api/models/monitoring").then(setMonitorData).catch(() => {});
+    apiFetch<ModelMonitoringResponse>("/api/models/monitoring").then(setMonitorData).catch(() => {});
   };
 
   return (
@@ -117,16 +130,16 @@ export const PredictivePage: React.FC = () => {
       />
 
       <div className="flex flex-wrap gap-2 mb-5">
-        {[
+        {([
           { id: "forecast", label: "Forecast & Feature Attribution" },
           { id: "heatmap", label: "Risk Heatmap (15×30)" },
           { id: "seasonal", label: "Seasonal Demand (F006)" },
           { id: "censored", label: "Censored Demand (F008)" },
           { id: "monitoring", label: "Model Monitoring (F080)" },
-        ].map((t) => (
+        ] as Array<{ id: PredictiveTab; label: string }>).map((t) => (
           <button
             key={t.id}
-            onClick={() => setTab(t.id as any)}
+            onClick={() => setTab(t.id)}
             className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition ${
               tab === t.id
                 ? "bg-teal-700 text-white border-teal-700"
@@ -204,7 +217,7 @@ export const PredictivePage: React.FC = () => {
               <h2 className="text-sm font-bold mb-2">XGBoost Feature Attribution &amp; Sensitivity (F055)</h2>
               <p className="text-[11px] text-amber-700 dark:text-amber-400 mb-3">{explainData.causality_disclaimer}</p>
               <div className="grid sm:grid-cols-4 gap-3 text-xs">
-                {explainData.top_global_features.map((g: any) => (
+                {explainData.top_global_features.map((g) => (
                   <div key={g.feature} className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                     <div className="font-mono font-bold text-teal-700 dark:text-teal-400">{g.feature}</div>
                     <div className="mt-1">Importance: {(g.global_importance * 100).toFixed(1)}%</div>
@@ -229,7 +242,7 @@ export const PredictivePage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {Object.entries(evalData.metrics).map(([name, m]: any) => (
+                  {Object.entries(evalData.metrics).map(([name, m]) => (
                     <tr key={name} className={name === evalData.best_model_name ? "bg-teal-50/40 dark:bg-teal-950/30 font-semibold" : ""}>
                       <td className="py-2 pr-3 font-mono">{name}</td>
                       <td className="py-2 px-3 font-mono">{m.val_mae}</td>
@@ -252,7 +265,7 @@ export const PredictivePage: React.FC = () => {
             <thead>
               <tr>
                 <th className="p-1.5 text-left sticky left-0 bg-white dark:bg-slate-900">Facility</th>
-                {heatmapData.medicines.map((m: any) => (
+                {heatmapData.medicines.map((m) => (
                   <th key={m.medicine_id} className="p-1 font-mono" title={`${m.generic_name} ${m.strength}`}>
                     {m.medicine_id}
                   </th>
@@ -260,13 +273,13 @@ export const PredictivePage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {heatmapData.facilities.map((f: any) => (
+              {heatmapData.facilities.map((f) => (
                 <tr key={f.facility_id}>
                   <td className="p-1.5 font-mono font-bold sticky left-0 bg-white dark:bg-slate-900" title={f.name}>
                     {f.facility_id}
                   </td>
-                  {heatmapData.medicines.map((m: any) => {
-                    const cell = heatmapData.cells.find((c: any) => c.facility_id === f.facility_id && c.medicine_id === m.medicine_id);
+                  {heatmapData.medicines.map((m) => {
+                    const cell = heatmapData.cells.find((c) => c.facility_id === f.facility_id && c.medicine_id === m.medicine_id);
                     const sev = cell?.severity || "LOW";
                     const cls =
                       sev === "CRITICAL"
@@ -349,7 +362,7 @@ export const PredictivePage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {censoredData.records.map((r: any, idx: number) => (
+                {censoredData.records.map((r, idx) => (
                   <tr key={idx}>
                     <td className="py-2 pr-3 font-mono">{formatDateIN(r.date)}</td>
                     <td className="py-2 px-3">{r.facility_id} ({r.medicine_id})</td>

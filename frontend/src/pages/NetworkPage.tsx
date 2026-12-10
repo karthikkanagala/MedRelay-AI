@@ -4,15 +4,20 @@ import "@xyflow/react/dist/style.css";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { apiFetch } from "../api/client";
 import { ErrorPanel, LoadingPanel, PageHeader, SeverityBadge } from "../components/Badges";
-import type { Medicine } from "../types";
+import type {
+  FacilityHealthResponse,
+  Medicine,
+  NetworkGraphResponse,
+  NetworkNodeData,
+} from "../types";
 
 export const NetworkPage: React.FC = () => {
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [selectedMed, setSelectedMed] = useState<string>("M001");
   const [retry, setRetry] = useState(0);
-  const [network, setNetwork] = useState<any>(null);
-  const [healthData, setHealthData] = useState<any>(null);
-  const [selectedNode, setSelectedNode] = useState<any>(null);
+  const [network, setNetwork] = useState<NetworkGraphResponse | null>(null);
+  const [healthData, setHealthData] = useState<FacilityHealthResponse | null>(null);
+  const [selectedNode, setSelectedNode] = useState<NetworkNodeData | null>(null);
   const [compareA, setCompareA] = useState("F001");
   const [compareB, setCompareB] = useState("F003");
   const [loading, setLoading] = useState(true);
@@ -26,8 +31,11 @@ export const NetworkPage: React.FC = () => {
     setLoading(true);
     setError(null);
     const q = selectedMed ? `?medicine_id=${selectedMed}` : "";
-    Promise.all([apiFetch(`/api/network${q}`), apiFetch("/api/network/facility-health")])
-      .then(([net, hlth]: any) => {
+    Promise.all([
+      apiFetch<NetworkGraphResponse>(`/api/network${q}`),
+      apiFetch<FacilityHealthResponse>("/api/network/facility-health"),
+    ])
+      .then(([net, hlth]) => {
         setNetwork(net);
         setHealthData(hlth);
         setSelectedNode(net.nodes[0] || null);
@@ -36,10 +44,10 @@ export const NetworkPage: React.FC = () => {
       .finally(() => setLoading(false));
   }, [selectedMed, retry]);
 
-  const rfNodes: Node[] = (network?.nodes || []).map((n: any) => {
+  const rfNodes: Node[] = (network?.nodes || []).map((n) => {
     const border = n.severity === "CRITICAL" ? "#DC2626" : n.severity === "HIGH" ? "#D97706" : n.severity === "MEDIUM" ? "#CA8A04" : "#0D9488";
     const bg = n.severity === "CRITICAL" ? "#FEF2F2" : n.severity === "HIGH" ? "#FFFBEB" : "#FFFFFF";
-    const hObj = (healthData?.facilities || []).find((x: any) => x.facility_id === n.facility_id);
+    const hObj = (healthData?.facilities || []).find((x) => x.facility_id === n.facility_id);
     return {
       id: n.id,
       position: n.position,
@@ -61,7 +69,7 @@ export const NetworkPage: React.FC = () => {
     };
   });
 
-  const rfEdges: Edge[] = (network?.edges || []).map((e: any) => {
+  const rfEdges: Edge[] = (network?.edges || []).map((e) => {
     const active = e.active_transfer_qty > 0;
     const closed = !e.available || !e.authorized;
     return {
@@ -75,8 +83,8 @@ export const NetworkPage: React.FC = () => {
     };
   });
 
-  const facA = (healthData?.facilities || []).find((f: any) => f.facility_id === compareA);
-  const facB = (healthData?.facilities || []).find((f: any) => f.facility_id === compareB);
+  const facA = (healthData?.facilities || []).find((f) => f.facility_id === compareA);
+  const facB = (healthData?.facilities || []).find((f) => f.facility_id === compareB);
 
   return (
     <div className="space-y-6">
@@ -110,7 +118,7 @@ export const NetworkPage: React.FC = () => {
                 edges={rfEdges}
                 fitView
                 onNodeClick={(_evt, node) => {
-                  setSelectedNode(network.nodes.find((x: any) => x.id === node.id) || null);
+                  setSelectedNode(network.nodes.find((x) => x.id === node.id) || null);
                 }}
               >
                 <Background color="#E2E8F0" gap={20} />
@@ -163,10 +171,10 @@ export const NetworkPage: React.FC = () => {
                 <h2 className="text-sm font-bold">Side-by-Side Facility Comparison (F089)</h2>
                 <div className="grid grid-cols-2 gap-2">
                   <select aria-label="Compare facility A" value={compareA} onChange={(e) => setCompareA(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
-                    {healthData.facilities.map((f: any) => <option key={f.facility_id} value={f.facility_id}>{f.facility_id} — {f.name}</option>)}
+                    {healthData.facilities.map((f) => <option key={f.facility_id} value={f.facility_id}>{f.facility_id} — {f.name}</option>)}
                   </select>
                   <select aria-label="Compare facility B" value={compareB} onChange={(e) => setCompareB(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
-                    {healthData.facilities.map((f: any) => <option key={f.facility_id} value={f.facility_id}>{f.facility_id} — {f.name}</option>)}
+                    {healthData.facilities.map((f) => <option key={f.facility_id} value={f.facility_id}>{f.facility_id} — {f.name}</option>)}
                   </select>
                 </div>
                 {facA && facB && (

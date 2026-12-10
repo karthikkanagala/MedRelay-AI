@@ -30,10 +30,10 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install Python dependencies & ruff
+      - name: Install Python dependencies, Ruff & pytest-cov
         run: |
           python -m pip install --upgrade pip
-          pip install -r backend/requirements.txt ruff
+          pip install -r backend/requirements.txt ruff pytest-cov
 
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
@@ -59,7 +59,7 @@ jobs:
           python scripts/check_secrets.py
           ruff check backend scripts
 
-      - name: Run backend test suite & project evaluation
+      - name: Run backend test suite with coverage gate & project evaluation
         run: |
-          python -m pytest -v backend/tests/
+          python -m pytest -v --cov=backend/app --cov-fail-under=90 backend/tests/
           python scripts/evaluate_project.py

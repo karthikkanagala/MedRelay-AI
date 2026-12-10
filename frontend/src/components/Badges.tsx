@@ -49,20 +49,21 @@ export const PageHeader: React.FC<{
 );
 
 export const LoadingPanel: React.FC<{ label?: string }> = ({ label = "Loading MedRelay intelligence..." }) => (
-  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center">
-    <div className="inline-block w-7 h-7 border-2 border-teal-600 border-t-transparent rounded-full animate-spin mb-3" />
-    <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">{label}</p>
+  <div role="status" aria-live="polite" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center">
+    <div aria-hidden="true" className="inline-block w-7 h-7 border-2 border-teal-600 border-t-transparent rounded-full animate-spin mb-3" />
+    <p className="text-sm text-slate-600 dark:text-slate-300 font-medium">{label}</p>
   </div>
 );
 
 export const ErrorPanel: React.FC<{ message: string; onRetry?: () => void }> = ({ message, onRetry }) => (
-  <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl p-5 flex items-center justify-between gap-4">
+  <div role="alert" aria-live="assertive" className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl p-5 flex items-center justify-between gap-4">
     <div>
       <p className="text-sm font-semibold text-red-800 dark:text-red-300">Action Error</p>
       <p className="text-xs text-red-700 dark:text-red-400 mt-0.5">{message}</p>
     </div>
     {onRetry && (
       <button
+        type="button"
         onClick={onRetry}
         className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 text-white hover:bg-red-700 transition"
       >

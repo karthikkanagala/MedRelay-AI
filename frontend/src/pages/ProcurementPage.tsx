@@ -3,9 +3,10 @@ import { AlertTriangle, ShoppingCart } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { ErrorPanel, LoadingPanel, PageHeader } from "../components/Badges";
 import { formatINR } from "../utils/format";
+import type { ProcurementAdvancedResponse } from "../types";
 
 export const ProcurementPage: React.FC = () => {
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<ProcurementAdvancedResponse | null>(null);
   const [medFilter, setMedFilter] = useState("M001");
   const [budget, setBudget] = useState(150000);
   const [loading, setLoading] = useState(true);
@@ -17,7 +18,7 @@ export const ProcurementPage: React.FC = () => {
     const params = new URLSearchParams();
     params.set("budget_inr", String(budget));
     if (medFilter) params.set("medicine_id", medFilter);
-    apiFetch(`/api/procurement/advanced?${params.toString()}`)
+    apiFetch<ProcurementAdvancedResponse>(`/api/procurement/advanced?${params.toString()}`)
       .then(setData)
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
@@ -65,7 +66,7 @@ export const ProcurementPage: React.FC = () => {
               </span>
             </div>
             <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              {data.reliability_scores.map((s: any) => (
+              {data.reliability_scores.map((s) => (
                 <div key={s.supplier_id} className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
                   <div className="font-bold">{s.supplier_id}: {s.name}</div>
                   <div className="mt-1">Reliability: <b className="text-teal-700 dark:text-teal-400">{s.reliability_score}/100</b></div>
@@ -102,7 +103,7 @@ export const ProcurementPage: React.FC = () => {
               <h2 className="text-base font-bold">Strategy Recommendations ({data.total_recommendations})</h2>
             </div>
             <div className="space-y-3">
-              {data.recommendations.slice(0, 30).map((r: any, i: number) => (
+              {data.recommendations.slice(0, 30).map((r, i) => (
                 <div key={i} className="border border-slate-200 dark:border-slate-800 rounded-lg p-4 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                     <span className="font-bold text-sm">{r.facility_id} ({r.facility_name}) — {r.medicine_id} ({r.medicine_name})</span>

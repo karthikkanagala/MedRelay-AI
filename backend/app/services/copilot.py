@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from threading import Lock
 from typing import Any, Callable, Dict, List, Optional
 
 from pydantic import BaseModel, Field, ValidationError
@@ -26,6 +27,7 @@ from backend.app.services.procurement import generate_procurement_recommendation
 from backend.app.services.redistribution import optimize_redistribution_for_medicine
 
 # Rate limit & TTL cache
+_CACHE_LOCK = Lock()
 _RATE_WINDOW: Dict[str, List[float]] = {}
 _CACHE: Dict[str, tuple[float, Dict[str, Any]]] = {}
 CACHE_TTL_SEC = 45.0
@@ -717,19 +719,24 @@ def ask_copilot(db: Session, *, query: str, user: User, language: str = "en") ->
         }
 
     gemini_active = has_gemini_api_key()
-    cache_key = f"{get_cache_epoch()}:{'gem' if gemini_active else 'loc'}:{language}:{ql}"
+    start_epoch = get_cache_epoch()
+    cache_key = f"{start_epoch}:{'gem' if gemini_active else 'loc'}:{language}:{ql}"
     now = time.time()
-    if cache_key in _CACHE and now - _CACHE[cache_key][0] < CACHE_TTL_SEC:
-        return {**_CACHE[cache_key][1], "cached": True}
+    with _CACHE_LOCK:
+        cached = _CACHE.get(cache_key)
+        if cached is not None and now - cached[0] < CACHE_TTL_SEC:
+            return {**cached[1], "cached": True}
 
     session_key = getattr(user, "demo_session_id", None) or user.username
     fallback_reason: Optional[str] = None
     if gemini_active:
         try:
             out = _run_gemini_function_calling(db, query=clean_q, language=language, session_key=session_key)
-            while len(_CACHE) >= 64:
-                del _CACHE[next(iter(_CACHE))]
-            _CACHE[cache_key] = (now, out)
+            if get_cache_epoch() == start_epoch:
+                with _CACHE_LOCK:
+                    while len(_CACHE) >= 64:
+                        del _CACHE[next(iter(_CACHE))]
+                    _CACHE[cache_key] = (time.time(), out)
             return out
         except (GeminiGuardError, ValueError, RuntimeError) as exc:
             fallback_reason = redact_gemini_secrets(str(exc))[:200]
@@ -738,7 +745,9 @@ def ask_copilot(db: Session, *, query: str, user: User, language: str = "en") ->
     if fallback_reason:
         local_res = {**local_res, "fallback_reason": fallback_reason}
 
-    while len(_CACHE) >= 64:
-        del _CACHE[next(iter(_CACHE))]
-    _CACHE[cache_key] = (now, local_res)
+    if get_cache_epoch() == start_epoch:
+        with _CACHE_LOCK:
+            while len(_CACHE) >= 64:
+                del _CACHE[next(iter(_CACHE))]
+            _CACHE[cache_key] = (time.time(), local_res)
     return local_res

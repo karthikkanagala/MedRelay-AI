@@ -5,7 +5,7 @@ Command (executed with `MEDRELAY_GEMINI_API_KEY` overridden to offline blank ins
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v backend/tests/
 ```
-Result: **32 passed, 0 warnings in 273.55s (0:04:33)** (`test_deployment_readiness.py` 7/7, `test_final_features.py` 3/3, `test_medrelay_core.py` 8/8, `test_medrelay_phase2.py` 9/9, `test_quality_security_perf.py` 5/5) — **`86%` overall statement coverage** (`4498` statements via `pytest --cov=backend/app`).
+Result: **38 passed, 0 warnings in 649.07s (0:10:49)** (`test_deployment_readiness.py` 7/7, `test_final_features.py` 3/3, `test_medrelay_core.py` 8/8, `test_medrelay_phase2.py` 9/9, `test_quality_security_perf.py` 5/5, `test_traceability_and_coverage.py` 6/6) — **`93%` overall statement coverage** (`4522` statements via `pytest --cov=backend/app --cov-report=term-missing`).
 
 ### Phase 1 Core Regression Tests (`test_medrelay_core.py` — 8/8 PASSED)
 - `test_seed_import_and_idempotency`: PASSED
@@ -49,6 +49,14 @@ Result: **32 passed, 0 warnings in 273.55s (0:04:33)** (`test_deployment_readine
 - `test_demo_isolation_expiry_rate_limit_and_gemini_guard_limits`: PASSED (multi-session sandbox isolation, expired token `401`, sliding-window `429`, Gemini key redaction, HTTP `429` cooldown, per-session request cap)
 - `test_canonical_challenge_reference_workflow`: PASSED (isolated 3-facility reference scenario verifying ~4-day depletion forecast on Facility A `5` units, Facility B surplus + near-expiry FEFO selection, safety validation, proposal creation, full `APPROVED -> RESERVED -> IN_TRANSIT -> RECEIVED` transition, and audit logs)
 
+### Traceability, Concurrency, Sandbox & OCR Edge-Case Tests (`test_traceability_and_coverage.py` — 6/6 PASSED)
+- `test_cache_utils_epoch_race_and_eviction`: PASSED (concurrent `bump_cache_epoch()` mid-flight never poisons the new epoch cache; verifies bounded LRU eviction and TTL=0 expiry)
+- `test_copilot_all_tools_gemini_mock_and_epoch_isolation`: PASSED (all 12 Copilot tools, `te`/`hi` localization, mocked multi-turn Interactions calling, unknown-tool/invalid-arg rejection, concurrent epoch isolation, and `429` deterministic fallback)
+- `test_gemini_guard_budget_rpm_redaction_and_retry`: PASSED (both `AIza...` and `AQ....` key scrubbing, per-session & RPM caps, 429 cooldown, bounded single retry)
+- `test_demo_sandbox_isolation_pruning_and_conflicts`: PASSED (session isolation across concurrent demo tokens, state lifecycle `409` checks, audit log filtering, offline sync conflicts, bounded max-session pruning)
+- `test_inventory_quality_malformed_uploads_ocr_and_offline_conflicts`: PASSED (`400` malformed PDF/image, `413` 5 MB upload cap, manual & mocked auto-fallback OCR, QR decode, TrustStock unusual movements, `403` auditor sync block, offline conflict matrix)
+- `test_end_to_end_api_surface_localization_and_rate_limiter`: PASSED (full REST API smoke sweep, JSON `404` for unknown `/api/*`, `demo-session` end-to-end sandbox flow, `admin_maintenance_enabled` gating on `/api/models/safe-retrain` & `/api/admin/reset`, batch recall cancelling active reservations, Indian INR/IST localization, sliding-window rate limiter eviction)
+
 ---
 
 ## 2. Live Gemini & OCR Evaluations
@@ -67,19 +75,21 @@ Result: **32 passed, 0 warnings in 273.55s (0:04:33)** (`test_deployment_readine
 ```powershell
 .\.venv\Scripts\python.exe scripts/evaluate_project.py
 ```
-Result: **11 / 11 checks PASSED (`1301.9 ms`, `exit code 0`)**, `xgboost_cpu` (`val_mae: 1.1584`, `test_mae: 1.1715`), M001 SC02 availability `76.94% -> 97.80%` (`625` unmet reduced, `88` stockout days prevented, `153` units rescued, `0` donor safety violations, `96.32` resilience score), Copilot `local_deterministic` verified when Gemini disabled.
+Result: **11 / 11 checks PASSED (`1345.1 ms`, `exit code 0`)**, forcing deterministic offline Copilot mode for reproducible verification regardless of `.env` keys (`xgboost_cpu` `val_mae: 1.1584`, `test_mae: 1.1715`, M001 SC02 availability `76.94% -> 97.80%`, `625` unmet reduced, `88` stockout days prevented, `153` units rescued, `0` donor safety violations, `96.32` resilience score).
 
 ---
 
 ## 4. Frontend Lint, Production Build & Playwright E2E / Accessibility Suite (`frontend/`)
-- **Lint (`npm run lint`)**: **0 ESLint errors** (`61` non-blocking type/hook warnings).
-- **Build (`npm run build`)**: **0 TypeScript/Vite errors** (`2225` modules transformed into `27` route/vendor chunks via React `lazy`/`Suspense`; initial entry `54.19 kB` + `vendor-react` `164.50 kB` = **`218.69 kB` (`69.33 kB` gzip)**, down from `938.12 kB` monolithic initial JS).
-- **Playwright (`npx playwright test --reporter=list`)** against single-service production Uvicorn (`0.0.0.0:5173`, `MEDRELAY_ENV=production`, `MEDRELAY_GEMINI_API_KEY=" "`, `MEDRELAY_RATE_LIMIT_ENABLED=true`, `MEDRELAY_ADMIN_MAINTENANCE_ENABLED=false`):
-  - `tests\a11y.spec.ts` (`30.4s`): PASSED (`0` critical/serious `@axe-core/playwright` violations under `wcag2a`/`wcag2aa`/`wcag21aa`/`wcag22aa` across Landing, Login, all `16` workspace routes, Command Palette dialog + Escape focus restoration, Light & Dark modes, and `768px`/`375px`/`320px` responsive viewports with zero horizontal overflow)
-  - `tests\e2e_demo.spec.ts` (`6.5s`): PASSED (including `Launch Interactive Demo`, F019 Proactive Repositioning panel & TrustStock OCR mode selector)
-  - `tests\qa_full_audit.spec.ts` (`17.6s`): PASSED (19 route/button/theme/language checkpoints + Interactive Demo Sandbox & Pharmacist/Auditor RBAC + `390×844` mobile check)
-  - `tests\recovery.spec.ts` (`2.7s` + `2.5s`): PASSED
-  - **Total: 5 passed (1.2m)**, `0` console errors.
+- **Lint (`npm run lint`)**: **0 ESLint errors, 0 warnings** (strict `any` annotations eliminated cleanly via domain TypeScript interfaces in `frontend/src/types/index.ts`, React Hook dependencies resolved via `useCallback`).
+- **Build (`npm run build`)**: **0 TypeScript/Vite errors** (`2225` modules transformed into lazy route/vendor chunks via React `Suspense`; initial entry `54.29 kB` / `15.67 kB` gzip + `vendor-react` `164.50 kB` / `53.68 kB` gzip).
+- **Playwright (`npm run test:e2e`)** against local Vite + Uvicorn (`MEDRELAY_GEMINI_API_KEY=" "`):
+  - `tests\a11y.spec.ts` (`1.2m`): PASSED (`0` `@axe-core/playwright` violations across **all severity impacts** under `wcag2a`/`wcag2aa`/`wcag21a`/`wcag21aa`/`wcag22aa` covering Landing, Login, all `16` workspace routes, Command Palette dialog + Escape focus restoration, Light & Dark modes, and `640px` 200%-zoom reflow plus `768px`/`375px`/`320px` responsive viewports with zero horizontal overflow)
+  - `tests\e2e_demo.spec.ts` (`13.3s`): PASSED
+  - `tests\qa_full_audit.spec.ts` (`30.1s`): PASSED
+  - `tests\recovery.spec.ts` (`5.5s` + `6.2s`): PASSED
+  - **Total: 5 passed (2.2m)**, `0` console/page errors.
+- **Process Memory & Latency (`MEDRELAY_ENV=production`, `gemini_enabled=false`)**:
+  - Measured Windows Working Set: **`246.6 MB`** (`246.7 MB` peak RSS) after serving authenticated Command Centre, Proactive Repositioning, Impact Analytics, and Equity endpoints; cached epoch reads improve cold latency from `405.1 ms` -> `5.1 ms` (proactive) and `136.2 ms` -> `5.4 ms` (impact).
 
 ---
 

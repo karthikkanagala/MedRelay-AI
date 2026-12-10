@@ -4,10 +4,11 @@ import { Download } from "lucide-react";
 import { apiFetch, getStoredToken } from "../api/client";
 import { ErrorPanel, LoadingPanel, PageHeader } from "../components/Badges";
 import { formatINR } from "../utils/format";
+import type { ImpactAnalyticsResponse } from "../types";
 
 export const ImpactPage: React.FC = () => {
   const [scope, setScope] = useState<string>("M001");
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<ImpactAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -15,7 +16,7 @@ export const ImpactPage: React.FC = () => {
     setLoading(true);
     setError(null);
     const q = scope ? `?medicine_id=${scope}` : "";
-    apiFetch(`/api/impact/analytics${q}`)
+    apiFetch<ImpactAnalyticsResponse>(`/api/impact/analytics${q}`)
       .then(setData)
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
@@ -38,11 +39,11 @@ export const ImpactPage: React.FC = () => {
   };
 
   const costData = data
-    ? Object.entries(data.strategies).map(([name, s]: any) => ({
+    ? Object.entries(data.strategies).map(([name, s]) => ({
         strategy: name.replace("_", " ").toUpperCase(),
-        Procurement: s.procurement_cost_inr,
-        Transport: s.transportation_cost_inr,
-        ExpiryLoss: s.expiry_loss_inr,
+        Procurement: s.procurement_cost_inr ?? 0,
+        Transport: s.transportation_cost_inr ?? 0,
+        ExpiryLoss: s.expiry_loss_inr ?? 0,
       }))
     : [];
 

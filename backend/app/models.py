@@ -96,6 +96,11 @@ class InventoryTransaction(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, default=lambda: dt.datetime.now(dt.timezone.utc))
 
+    __table_args__ = (
+        Index("ix_tx_batch_id", "batch_id"),
+        Index("ix_tx_fac_type", "facility_id", "tx_type"),
+    )
+
 
 class HistoricalDemand(Base):
     """Historical daily consumption & demand log.
@@ -234,6 +239,7 @@ class DemandForecast(Base):
 
     __table_args__ = (
         UniqueConstraint("as_of_date", "facility_id", "medicine_id", "horizon_days", name="uq_forecast_key"),
+        Index("ix_forecast_date_horizon", "as_of_date", "horizon_days"),
     )
 
 
@@ -285,6 +291,10 @@ class TransferProposal(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, default=lambda: dt.datetime.now(dt.timezone.utc))
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, default=lambda: dt.datetime.now(dt.timezone.utc))
 
+    __table_args__ = (
+        Index("ix_proposal_status_med", "status", "medicine_id"),
+    )
+
     items: Mapped[list["TransferItem"]] = relationship("TransferItem", back_populates="proposal", cascade="all, delete-orphan")
 
 
@@ -334,6 +344,10 @@ class ProcurementRecommendation(Base):
     strategy_comparison_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     can_arrive_in_time: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     explanation: Mapped[str] = mapped_column(Text, nullable=False)
+
+    __table_args__ = (
+        Index("ix_proc_date_med", "as_of_date", "medicine_id"),
+    )
 
 
 class SimulationRun(Base):

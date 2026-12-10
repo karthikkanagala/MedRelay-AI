@@ -4,17 +4,18 @@ import { useSearchParams } from "react-router-dom";
 import { apiFetch } from "../api/client";
 import { ErrorPanel, LoadingPanel, PageHeader } from "../components/Badges";
 import { formatDateIN, formatINR } from "../utils/format";
+import type { ExpiryShieldResponse } from "../types";
 
 export const ExpiryShieldPage: React.FC = () => {
   const [params, setParams] = useSearchParams();
   const medicine = params.get("medicine_id");
   const facility = params.get("facility_id");
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<ExpiryShieldResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    apiFetch("/api/expiry-shield/advanced?horizon_days=30")
+    apiFetch<ExpiryShieldResponse>("/api/expiry-shield/advanced?horizon_days=30")
       .then(setData)
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
@@ -23,7 +24,8 @@ export const ExpiryShieldPage: React.FC = () => {
   if (loading) return <LoadingPanel label="Simulating FEFO wastage, rescue deadlines & root causes..." />;
   if (error || !data) return <ErrorPanel message={error || "Failed to load ExpiryShield"} />;
 
-  const wpa = data.waste_prevention_analytics || {};
+  const wpa: NonNullable<ExpiryShieldResponse["waste_prevention_analytics"]> =
+    data.waste_prevention_analytics ?? {};
 
   return (
     <div className="space-y-6">
@@ -77,7 +79,7 @@ export const ExpiryShieldPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {(data.rescue_calendar || []).filter((c: any) => (!medicine || c.medicine_id === medicine) && (!facility || c.facility_id === facility)).slice(0, 20).map((c: any) => (
+              {(data.rescue_calendar || []).filter((c) => (!medicine || c.medicine_id === medicine) && (!facility || c.facility_id === facility)).slice(0, 20).map((c) => (
                 <tr key={c.batch_id} className={c.batch_id === "B-F003-M001-1" ? "bg-amber-50/70 dark:bg-amber-950/30" : ""}>
                   <td className="py-2.5 pr-3 font-mono font-semibold">{c.batch_id}</td>
                   <td className="py-2.5 px-3">{c.facility_id} ({c.facility_name}) • {c.medicine_name}</td>
@@ -113,7 +115,7 @@ export const ExpiryShieldPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {data.rescue_matches.filter((m: any) => (!medicine || m.medicine_id === medicine) && (!facility || m.from_facility_id === facility)).slice(0, 20).map((m: any, i: number) => (
+              {data.rescue_matches.filter((m) => (!medicine || m.medicine_id === medicine) && (!facility || m.from_facility_id === facility)).slice(0, 20).map((m, i) => (
                 <tr key={i}>
                   <td className="py-2 pr-3 font-mono font-semibold">{m.batch_id}</td>
                   <td className="py-2 px-3 font-semibold text-teal-700">{m.from_facility_id} &rarr; {m.to_facility_id}</td>

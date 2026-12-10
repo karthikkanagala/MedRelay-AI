@@ -34,7 +34,8 @@ def cached_epoch_call(
     """Thread-safe bounded cache bound to the current DB mutation epoch."""
     now = time.monotonic()
     with _CACHE_LOCK:
-        cache_key = (_CACHE_EPOCH, key)
+        start_epoch = _CACHE_EPOCH
+        cache_key = (start_epoch, key)
         hit = _RESPONSE_CACHE.get(cache_key)
         if hit is not None and (now - hit[0]) < ttl_seconds:
             return copy.deepcopy(hit[1])
@@ -42,9 +43,23 @@ def cached_epoch_call(
     value = loader()
 
     with _CACHE_LOCK:
-        cache_key = (_CACHE_EPOCH, key)
-        while len(_RESPONSE_CACHE) >= _MAX_CACHE_ENTRIES:
-            oldest = next(iter(_RESPONSE_CACHE))
-            del _RESPONSE_CACHE[oldest]
-        _RESPONSE_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(value))
-    return value
+        if start_epoch == _CACHE_EPOCH:
+            cache_key = (start_epoch, key)
+            while len(_RESPONSE_CACHE) >= _MAX_CACHE_ENTRIES:
+                oldest = next(iter(_RESPONSE_CACHE))
+                del _RESPONSE_CACHE[oldest]
+            _RESPONSE_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(value))
+            return value
+        retry_epoch = _CACHE_EPOCH
+
+    # A database mutation bumped the epoch while `loader()` was executing.
+    # Recompute once against the latest snapshot and only cache if the epoch stayed stable.
+    fresh_value = loader()
+    with _CACHE_LOCK:
+        if retry_epoch == _CACHE_EPOCH:
+            cache_key = (retry_epoch, key)
+            while len(_RESPONSE_CACHE) >= _MAX_CACHE_ENTRIES:
+                oldest = next(iter(_RESPONSE_CACHE))
+                del _RESPONSE_CACHE[oldest]
+            _RESPONSE_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(fresh_value))
+    return fresh_value

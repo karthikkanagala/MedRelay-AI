@@ -4,6 +4,7 @@ import { Play, RotateCcw, Sparkles } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { PageHeader } from "../components/Badges";
+import type { OrchestrationResponse } from "../types";
 
 const DEMO_STEPS = [
   { step: 1, title: "Inspect Regional Command Centre & Godavari Rural PHC (F001) M001 ORS Alert", route: "/command-centre" },
@@ -20,7 +21,7 @@ const DEMO_STEPS = [
 
 export const SettingsPage: React.FC = () => {
   const { user } = useAuth();
-  const [orchResult, setOrchResult] = useState<any>(null);
+  const [orchResult, setOrchResult] = useState<OrchestrationResponse | null>(null);
   const [resetMsg, setResetMsg] = useState<string | null>(null);
   const [resetErr, setResetErr] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -29,7 +30,7 @@ export const SettingsPage: React.FC = () => {
   const runPipeline = async () => {
     setBusy(true);
     try {
-      const res = await apiFetch("/api/orchestrate", {
+      const res = await apiFetch<OrchestrationResponse>("/api/orchestrate", {
         method: "POST",
         body: JSON.stringify({ medicine_id: "M001", persist_proposals: false }),
       });
@@ -88,7 +89,7 @@ export const SettingsPage: React.FC = () => {
         </div>
         {orchResult && (
           <div className="grid sm:grid-cols-3 gap-2 text-xs">
-            {orchResult.stages.map((st: any) => (
+            {orchResult.stages.map((st) => (
               <div key={st.stage} className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                 <div className="font-bold text-teal-700 dark:text-teal-400">Stage {st.stage}: {st.name}</div>
                 <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 mt-1">{JSON.stringify(st)}</div>

@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, Legend } from "recharts";
 import { FlaskConical, Play, ShieldCheck } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { ErrorPanel, LoadingPanel, PageHeader } from "../components/Badges";
 import { formatINR } from "../utils/format";
-import type { Medicine, ScenarioPreset } from "../types";
+import type { CrisisSimulationResponse, Medicine, ScenarioPreset } from "../types";
 
 export const CrisisTwinPage: React.FC = () => {
   const [scenarios, setScenarios] = useState<ScenarioPreset[]>([]);
@@ -16,7 +16,7 @@ export const CrisisTwinPage: React.FC = () => {
   const [closedRoute, setClosedRoute] = useState<string>("");
   const [recalledBatch, setRecalledBatch] = useState<string>("");
   const [horizon, setHorizon] = useState<number>(30);
-  const [sim, setSim] = useState<any>(null);
+  const [sim, setSim] = useState<CrisisSimulationResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,37 +29,67 @@ export const CrisisTwinPage: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  const runSim = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await apiFetch("/api/simulations/run", {
-        method: "POST",
-        body: JSON.stringify({
-          scenario_id: scenarioId || null,
-          medicine_id: medId || null,
-          horizon_days: horizon,
-          supplier_delay_days: delayDays,
-          demand_increase_pct: demandSurge,
-          closed_route_id: closedRoute || null,
-          recalled_batch_id: recalledBatch || null,
-          seed: 20261208,
-        }),
-      });
-      setSim(res);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Simulation failed");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const executeSimulation = useCallback(
+    async (opts: {
+      scenarioId: string;
+      medId: string;
+      horizon: number;
+      delayDays: number;
+      demandSurge: number;
+      closedRoute: string;
+      recalledBatch: string;
+    }) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await apiFetch<CrisisSimulationResponse>("/api/simulations/run", {
+          method: "POST",
+          body: JSON.stringify({
+            scenario_id: opts.scenarioId || null,
+            medicine_id: opts.medId || null,
+            horizon_days: opts.horizon,
+            supplier_delay_days: opts.delayDays,
+            demand_increase_pct: opts.demandSurge,
+            closed_route_id: opts.closedRoute || null,
+            recalled_batch_id: opts.recalledBatch || null,
+            seed: 20261208,
+          }),
+        });
+        setSim(res);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Simulation failed");
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
+
+  const runSim = () =>
+    executeSimulation({
+      scenarioId,
+      medId,
+      horizon,
+      delayDays,
+      demandSurge,
+      closedRoute,
+      recalledBatch,
+    });
 
   useEffect(() => {
-    runSim();
-  }, []);
+    void executeSimulation({
+      scenarioId: "SC02",
+      medId: "M001",
+      horizon: 30,
+      delayDays: 5,
+      demandSurge: 0,
+      closedRoute: "",
+      recalledBatch: "",
+    });
+  }, [executeSimulation]);
 
   const chartData = sim
-    ? sim.strategies.no_action.daily_timeline.map((pt: any, idx: number) => ({
+    ? sim.strategies.no_action.daily_timeline.map((pt, idx) => ({
         date: pt.date,
         no_action_unmet: pt.unmet_units,
         nearest_unmet: sim.strategies.nearest_donor?.daily_timeline[idx]?.unmet_units ?? 0,
@@ -189,7 +219,7 @@ export const CrisisTwinPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {Object.values(sim.strategies).map((st: any) => (
+                    {Object.values(sim.strategies).map((st) => (
                       <tr key={st.strategy} className={st.strategy === "combined" || st.strategy === "equity_combined" ? "bg-emerald-50/40 dark:bg-emerald-950/20 font-semibold" : ""}>
                         <td className="py-2 pr-3 uppercase font-bold">{st.strategy.replace("_", " ")}</td>
                         <td className="py-2 px-2 font-mono">{st.demand_fulfilment_rate_pct}%</td>
